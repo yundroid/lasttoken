@@ -1,3 +1,4 @@
+import { NO_HABITS, type HabitSnapshot } from '../adapt/habits';
 import { STORAGE_KEY } from '../config/app';
 
 export type Control = 'tilt' | 'touch';
@@ -14,6 +15,8 @@ export interface SaveData {
   bestScore: number;
   bestDistance: number;
   settings: Settings;
+  /** What the network remembers. Stays on the device. Added in stage 2, so it may be missing. */
+  habits: HabitSnapshot;
 }
 
 export const SENSITIVITY = { min: 0.5, max: 2, step: 0.1 };
@@ -24,6 +27,7 @@ export function defaultSave(reduceMotion = false): SaveData {
     bestScore: 0,
     bestDistance: 0,
     settings: { control: 'tilt', sensitivity: 1, invert: false, reduceMotion },
+    habits: { ...NO_HABITS },
   };
 }
 
@@ -47,6 +51,12 @@ export function parseSave(raw: string | null, reduceMotion = false): SaveData {
   }
   if (typeof s.invert === 'boolean') save.settings.invert = s.invert;
   if (typeof s.reduceMotion === 'boolean') save.settings.reduceMotion = s.reduceMotion;
+  const h = isRecord(data.habits) ? data.habits : {};
+  for (const key of ['right', 'wide', 'early', 'hard'] as const) {
+    const value = h[key];
+    if (typeof value === 'number' && value >= 0 && value <= 1) save.habits[key] = value;
+  }
+  save.habits.samples = Math.floor(positive(h.samples));
   return save;
 }
 

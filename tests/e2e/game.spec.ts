@@ -2,7 +2,15 @@ import { devices, expect, test, type Page } from '@playwright/test';
 
 interface GameHandle {
   screen: string;
-  sim: { x: number; z: number; crashed: boolean; score: number };
+  sim: {
+    x: number;
+    z: number;
+    crashed: boolean;
+    score: number;
+    networkActive: boolean;
+    step(steer: number): void;
+    habits: { right: number; samples: number };
+  };
 }
 declare global {
   interface Window {
@@ -65,6 +73,27 @@ test('desktop: start, steer with keys, crash, instant restart, record survives r
 
   await page.reload();
   await expect(page.locator('.menu .best')).toContainText('Rekor');
+});
+
+test('the network shows its prediction after the warm-up and remembers the player', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await screenIs(page, 'run');
+  await expect(page.locator('.prediction')).toHaveText('');
+  await page.evaluate(() => {
+    const { sim } = window.__game;
+    while (!sim.networkActive) {
+      sim.step(0);
+      sim.crashed = false;
+    }
+    sim.habits.right = 0.95;
+    sim.habits.samples = 20;
+  });
+  await expect(page.locator('.prediction')).toHaveText(/tahmin %\d+/);
+  await crash(page);
+  await expect(page.locator('.analysis')).toHaveText(/Ağ .+\./);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('last-token')!).habits.right);
+  expect(saved).toBeGreaterThan(0.5);
 });
 
 test('pause, resume with countdown, and background handling', async ({ page }) => {

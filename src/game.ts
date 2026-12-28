@@ -1,9 +1,10 @@
+import { analyse } from './adapt/insight';
 import { DATA_CITY } from './config/layers';
 import { tuning } from './config/tuning';
 import { autopilotSteer } from './core/autopilot';
 import { FixedLoop } from './core/loop';
 import { Simulation } from './core/simulation';
-import { text } from './i18n/strings';
+import { analysisText, text } from './i18n/strings';
 import { DigitalInput } from './input/digitalInput';
 import { browserTiltEnvironment, TiltInput } from './input/tiltInput';
 import { GameRenderer } from './render/gameRenderer';
@@ -28,6 +29,10 @@ export class Game {
   private countdown = 0;
   private crashTime = 0;
   private seenNearMisses = 0;
+  private seenNarrowGaps = 0;
+  private seenInsights = 0;
+  /** Runs steered by the debug autopilot must not teach the network. */
+  private autopilotUsed = false;
   private needsCalibration = true;
   /** Set when tilt was chosen but cannot be used in this session. */
   private tiltBlocked = false;
@@ -115,8 +120,9 @@ export class Game {
     await asked;
     this.starting = false;
 
-    this.sim.reset(structuredClone(tuning.sim), this.nextSeed());
-    this.seenNearMisses = 0;
+    this.sim.reset(structuredClone(tuning.sim), this.nextSeed(), this.save.habits);
+    this.seenNearMisses = this.seenNarrowGaps = this.seenInsights = 0;
+    this.autopilotUsed = false;
     this.needsCalibration = true;
     this.begin();
     void this.keepAwake();
@@ -157,6 +163,7 @@ export class Game {
     const isBest = Math.floor(sim.score) > Math.floor(save.bestScore);
     save.bestScore = Math.max(save.bestScore, sim.score);
     save.bestDistance = Math.max(save.bestDistance, sim.z);
+    if (!this.autopilotUsed) save.habits = sim.habits.snapshot();
     writeSave(save);
     this.ui.setResult({
       score: sim.score,
@@ -165,6 +172,7 @@ export class Game {
       bestCombo: sim.bestCombo,
       bestScore: save.bestScore,
       isBest,
+      analysis: analysisText(analyse(sim.t, sim.habits)),
     });
     this.show('crash');
   }
@@ -186,8 +194,17 @@ export class Game {
       alpha = this.loop.advance(dt);
       if (sim.nearMisses > this.seenNearMisses) {
         this.seenNearMisses = sim.nearMisses;
-        this.ui.showNearMiss(sim.lastNearMissPoints);
+        this.ui.showPoints(text('nearMiss'), sim.lastNearMissPoints);
         this.renderer.flash();
+      }
+      if (sim.narrowGaps > this.seenNarrowGaps) {
+        this.seenNarrowGaps = sim.narrowGaps;
+        this.ui.showPoints(text('narrowGap'), sim.lastNarrowPoints);
+        this.renderer.flash();
+      }
+      if (sim.insights > this.seenInsights && sim.insight) {
+        this.seenInsights = sim.insights;
+        this.ui.showInsight(text(sim.insight));
       }
       if (sim.crashed) {
         alpha = 1;
@@ -210,6 +227,7 @@ export class Game {
 
     this.ui.setHud(sim.score, sim.combo, sim.comboTime / sim.t.score.comboWindow);
     this.ui.setSpeed(sim.speed, sim.speed / sim.t.speed.max);
+    this.ui.setPrediction(sim.networkActive ? sim.habits.predictability : null, sim.novelty);
     if (this.debug) this.updateDebug(now, this.debug);
     const active = this.screen === 'run' || this.screen === 'menu';
     if (active && this.renderer.quality.sample(dt)) this.renderer.resize();
@@ -235,7 +253,10 @@ export class Game {
     const { sensitivity, invert } = this.save.settings;
     const tilt = this.usesTilt && this.tilt.available ? this.tilt.update(dt, sensitivity, invert) : 0;
     const digital = this.digital.update(dt, !this.usesTilt);
-    if (this.debug?.options.autopilot) return autopilotSteer(this.sim);
+    if (this.debug?.options.autopilot) {
+      this.autopilotUsed = true;
+      return autopilotSteer(this.sim);
+    }
     return digital !== 0 ? digital : tilt;
   }
 
@@ -249,6 +270,8 @@ export class Game {
       time: this.sim.time,
       tiltAngle: this.tilt.angle,
       steer: this.steer,
+      habits: this.sim.habits,
+      pressure: this.sim.pressure.sideAt(this.sim.z),
     });
   }
 

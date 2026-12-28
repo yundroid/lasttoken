@@ -1,5 +1,17 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 
+/** Unit light gate: a curtain across the gap (height 1) and a bright mat on the ground. */
+export function createGateGeometry(): BufferGeometry {
+  const corners = [
+    [-0.5, 0.02, 0], [0.5, 0.02, 0], [0.5, 1, 0], [-0.5, 1, 0],
+    [-0.5, 0.005, 0.5], [0.5, 0.005, 0.5], [0.5, 0.005, -0.5], [-0.5, 0.005, -0.5],
+  ];
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(corners.flat()), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  return g;
+}
+
 /** Height share, width and depth of each tier. The lowest tier fills the collision box. */
 const TIERS = [
   { from: 0, to: 0.72, size: 1 },

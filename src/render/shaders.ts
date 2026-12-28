@@ -141,6 +141,31 @@ void main() {
 }
 `;
 
+export const GATE_VERTEX = /* glsl */ `
+varying float vHeight;
+varying vec3 vEye;
+void main() {
+  vHeight = position.y;
+  vec4 eye = viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vEye = eye.xyz;
+  gl_Position = projectionMatrix * eye;
+}
+`;
+
+/** Thin see-through curtain, brightest at the ground: clearly light, never a solid block. */
+export const GATE_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uView;
+varying float vHeight;
+varying vec3 vEye;
+void main() {
+  float near = 1.0 - smoothstep(0.45, 0.9, length(vEye) / uView);
+  float alpha = vHeight < 0.01 ? 1.0 : 0.92 * (1.0 - vHeight * vHeight);
+  gl_FragColor = vec4(uColor, alpha * near);
+  ${OUTPUT}
+}
+`;
+
 export const TOKEN_VERTEX = /* glsl */ `
 varying vec2 vUv;
 void main() {
