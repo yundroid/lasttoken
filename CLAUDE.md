@@ -21,6 +21,9 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - `src/core/`: `Simulation` (one run), fixed 120 Hz `FixedLoop`, seeded hash, pacing, autopilot
 - `src/world/`: `SafePaths` first, then `BlockField` carves blocks around them; swept collision
 - `src/adapt/`: the learning network. `DodgeObserver` finds decisions, `Habits` averages them, `Pressure` freezes the reaction per 16 m stretch before it is built, `insight.ts` picks remarks and the result sentence
+- `src/world/forks.ts`: prediction gates. Every lateral band becomes a lane, alternately safe and risky; the lane under the player decides the factor
+- `src/core/tutorial.ts`: the 20-second lesson, a normal simulation with gentle tuning in which hits are forgiven
+- `src/audio/`: all sounds are synthesised in the menu, in small pieces (`synth.ts`), no audio files; music layers fade in with speed
 - `src/input/`: `tiltMath` (pure) + `TiltInput` (all platform differences) + `DigitalInput`
 - `src/render/`: Three.js only here. Reads the simulation, never writes to it
 - `src/ui/`, `src/i18n/`, `src/storage/`: DOM, texts, versioned save
@@ -39,6 +42,9 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 9. Must not resemble other games, see GDD §3.
 
 ## Pitfalls
+- Focus slows the time fed into the fixed loop, never the 120 Hz step itself.
+- Blocks beside a rewarded narrow gap must be real, and a real block must never look like a hallucination.
+- E2E tests about real runs mark the lesson as done first; only tests titled "first start" see it.
 - World builders must read habits through `Pressure`, never from `Habits` directly: otherwise blocks and safe path could disagree, or a debug view could change the world.
 - The network's reaction reaches the player only after the already visible world has passed (about 9 s at the start, 3 s at top speed).
 - `screen.orientation.angle` has opposite signs on iOS and Android for the same pose. `TiltInput` decides the landscape side from gravity; do not "simplify" this.

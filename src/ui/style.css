@@ -97,6 +97,36 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--petrol); ou
 .insight.show { opacity: 1; }
 .analysis { font-size: 18px; font-weight: 600; max-width: 40ch; }
 
+.gate-ahead .popup { top: 62%; color: var(--paper); text-shadow: 0 0 5px rgb(44 20 48 / 0.9); }
+.hud-right { display: flex; flex-direction: column; align-items: flex-end; }
+.lane { margin-top: 4px; font-size: 14px; text-align: right; line-height: 1.2; visibility: hidden; }
+.lane.show { visibility: visible; }
+.lane b { display: block; font-size: 34px; line-height: 1; }
+
+.focus {
+  position: absolute; left: 50%; bottom: var(--safe-b); transform: translateX(-50%); visibility: hidden;
+  display: flex; flex-direction: column; align-items: center; width: 170px; font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--paper);
+}
+.focus .track { width: 100%; margin-top: 4px; height: 5px; border-radius: 3px; overflow: hidden; background: rgb(255 243 222 / 0.3); }
+.focus i { display: block; height: 100%; background: var(--paper); transform-origin: left; }
+[data-screen='run'] .focus:not([data-state='none']) { visibility: visible; }
+.focus[data-state='ready'] { font-size: 16px; font-weight: 700; }
+/* Calm frame while time runs slowly. */
+#ui::before {
+  content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity 0.25s;
+  background: radial-gradient(ellipse at center, transparent 45%, rgb(14 79 91 / 0.6) 100%);
+}
+#ui.focusing::before { opacity: 1; }
+
+.lesson {
+  position: absolute; left: 50%; top: var(--safe-t); transform: translateX(-50%); display: none;
+  width: max-content; max-width: 62vw; padding: 9px 20px; border-radius: 12px; text-align: center;
+  background: rgb(44 20 48 / 0.9); color: var(--paper); font-size: 18px; font-weight: 600;
+}
+.skip { position: absolute; right: var(--safe-r); bottom: var(--safe-b); display: none; pointer-events: auto; }
+[data-screen='run'].learning .lesson, [data-screen='countdown'].learning .lesson, [data-screen='run'].learning .skip { display: block; }
+.learning .insight, .learning .score, .learning .speed { visibility: hidden; }
+
 /* Screens */
 .screen, .settings, .rotate {
   position: absolute; inset: 0;
@@ -121,6 +151,8 @@ h2 { font-size: 26px; font-weight: 700; line-height: 1.15; }
 .settings { flex-direction: column; justify-content: safe center; align-items: center; gap: 8px; overflow: auto; background: var(--paper); touch-action: pan-y; }
 .settings > * { width: min(460px, 100%); }
 .line { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+button.soft { background: #f3dcc0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
 .choice { display: flex; gap: 6px; }
 .choice button { min-height: 44px; background: #f3dcc0; }
 .choice button[aria-pressed='true'] { background: var(--petrol); color: var(--paper); }

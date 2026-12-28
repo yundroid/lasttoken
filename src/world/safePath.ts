@@ -1,5 +1,6 @@
 import type { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
+import type { Forks } from './forks';
 import { difficultyAt, lerp, maxLateralSpeed, speedAt } from '../core/pacing';
 import { hash01 } from '../core/rng';
 
@@ -26,7 +27,7 @@ export class SafePaths {
   extentLo = 0;
   extentHi = 0;
 
-  constructor(private t: SimTuning, private seed: number, private readonly pressure: Pressure) {
+  constructor(private t: SimTuning, private seed: number, private readonly pressure: Pressure, readonly forks: Forks) {
     this.reset(t, seed);
   }
 
@@ -40,7 +41,18 @@ export class SafePaths {
     return Math.round(x / this.t.path.bandWidth);
   }
 
-  halfWidth(z: number): number {
+  /** Free width beside the path centre. Risky lanes are narrower, but never below the hard limit. */
+  halfWidth(band: number, z: number): number {
+    return Math.max(this.t.path.halfWidthHard, this.normalHalfWidth(z) * this.forks.widthFactor(band, z));
+  }
+
+  /** Width that is enough everywhere between z0 and z1, also across the end of a lane. */
+  widestHalf(band: number, z0: number, z1: number): number {
+    const factor = Math.max(this.forks.widthFactor(band, z0), this.forks.widthFactor(band, z1));
+    return Math.max(this.t.path.halfWidthHard, this.normalHalfWidth(z0) * factor);
+  }
+
+  normalHalfWidth(z: number): number {
     return lerp(this.t.path.halfWidthEasy, this.t.path.halfWidthHard, difficultyAt(this.t, z));
   }
 

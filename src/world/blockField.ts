@@ -18,6 +18,7 @@ const SALT_JITTER = 26;
 const SALT_HEIGHT = 27;
 const SALT_SHIFT = 28;
 const SALT_NARROW = 29;
+const SALT_FAKE = 30;
 /** Extra clear length in front of and behind a block when carving the path. */
 const PATH_MARGIN = 0.5;
 
@@ -35,6 +36,8 @@ export class BlockField {
   readonly tint = new Float64Array(MAX_BLOCKS);
   /** 1 = the gap to the right of this block is a rewarded narrow gap. */
   readonly gate = new Uint8Array(MAX_BLOCKS);
+  /** 1 = hallucination: looks unstable and can be passed through. */
+  readonly fake = new Uint8Array(MAX_BLOCKS);
   /** Smallest gap to the player while passing; -1 once the pass was reported. */
   private readonly gap = new Float64Array(MAX_BLOCKS);
 
@@ -68,9 +71,10 @@ export class BlockField {
     for (;;) {
       const next = this.newest + 1;
       const ring = next % ROWS;
-      const nextZ = this.newest < 0
+      const wantedZ = this.newest < 0
         ? this.t.blocks.clearStart
         : this.rowZ[this.newest % ROWS]! + this.rowSpacing(this.rowZ[this.newest % ROWS]!);
+      const nextZ = this.paths.forks.skipClearing(wantedZ);
       if (nextZ > z + this.t.blocks.viewDistance) return;
       // Never recycle a row that can still be seen.
       if (this.rowIndex[ring]! >= 0 && this.rowZ[ring]! > z - this.t.blocks.keepBehind) return;
@@ -90,9 +94,13 @@ export class BlockField {
 
   /**
    * Tests a movement step. Returns true on a hit; `onNearMiss` receives the gap of
-   * every block that was just passed closely.
+   * every block that was just passed closely, `onFake` every hallucination passed through.
    */
-  sweep(ax: number, az: number, bx: number, bz: number, onNearMiss: (gap: number, side: number) => void): boolean {
+  sweep(
+    ax: number, az: number, bx: number, bz: number,
+    onNearMiss: (gap: number, side: number) => void,
+    onFake: () => void,
+  ): boolean {
     const { radius } = this.t.player;
     const reach = this.t.blocks.maxDepth + this.rowSpacing(bz) * this.t.blocks.rowJitter + 2;
     const slot = Math.floor(bx / this.t.blocks.slotWidth);
@@ -109,11 +117,16 @@ export class BlockField {
           if (az > z1 && this.gap[i]! >= 0) {
             const gap = this.gap[i]!;
             this.gap[i] = -1;
-            if (gap < this.t.score.nearMissDistance) onNearMiss(gap, this.x0[i]! > bx ? 1 : -1);
+            if (!this.fake[i] && gap < this.t.score.nearMissDistance) onNearMiss(gap, this.x0[i]! > bx ? 1 : -1);
           }
           continue;
         }
         const gap = segmentBoxDistance(ax, az, bx, bz, this.x0[i]!, this.x1[i]!, z0, z1) - radius;
+        if (this.fake[i]) {
+          if (gap <= 0 && this.gap[i]! >= 0) onFake();
+          if (gap <= 0) this.gap[i] = -1;
+          continue;
+        }
         if (gap <= 0) hit = true;
         if (this.gap[i]! >= 0) this.gap[i] = Math.min(this.gap[i]!, Math.max(gap, 0));
       }
@@ -193,8 +206,9 @@ export class BlockField {
   private isFilled(row: number, slot: number, rowZ: number): boolean {
     const b = this.t.blocks;
     const density = lerp(b.densityEasy, b.densityHard, difficultyAt(this.t, rowZ));
-    const lean = this.pressure.densityAt((slot + 0.5) * b.slotWidth, rowZ);
-    return hash01(this.seed, SALT_FILL, row, slot) < density * lean;
+    const x = (slot + 0.5) * b.slotWidth;
+    const factor = this.pressure.densityAt(x, rowZ) * this.paths.forks.densityFactor(this.paths.bandAt(x), rowZ);
+    return hash01(this.seed, SALT_FILL, row, slot) < density * factor;
   }
 
   /** Should the gap between this slot and the next become a narrow, rewarded one? */
@@ -252,9 +266,9 @@ export class BlockField {
     const z1 = z0 + depth;
 
     // Carve out the safe paths: keep the larger remaining side, or drop the block.
-    const half = this.paths.halfWidth(z0 - PATH_MARGIN);
     const lastBand = this.paths.bandAt(x1);
     for (let band = this.paths.bandAt(x0); band <= lastBand; band++) {
+      const half = this.paths.widestHalf(band, z0 - PATH_MARGIN, z1 + PATH_MARGIN);
       this.paths.extent(band, z0 - PATH_MARGIN, z1 + PATH_MARGIN);
       const lo = this.paths.extentLo - half;
       const hi = this.paths.extentHi + half;
@@ -270,6 +284,11 @@ export class BlockField {
     this.z0[i] = z0;
     this.z1[i] = z1;
     this.gap[i] = Infinity;
+    const h = this.t.hallucination;
+    const certain = rowZ >= h.certainFrom && rowZ < h.certainTo;
+    // Narrow gaps promise two real walls, so their blocks are never fake.
+    const unstable = rowZ >= h.from && aligned === 1 && hash01(this.seed, SALT_FAKE, row, slot) < h.chance;
+    this.fake[i] = certain || unstable ? 1 : 0;
     const tall = hash01(this.seed, SALT_HEIGHT, row, slot);
     this.height[i] = lerp(b.minHeight, b.maxHeight, tall * tall);
     this.tint[i] = hash01(this.seed, SALT_HEIGHT, slot, row);

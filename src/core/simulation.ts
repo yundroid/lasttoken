@@ -4,11 +4,13 @@ import { Commentator, type Insight } from '../adapt/insight';
 import { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
 import { BlockField } from '../world/blockField';
+import { Forks } from '../world/forks';
 import { SafePaths } from '../world/safePath';
-import { maxLateralSpeed, speedAt } from './pacing';
+import { lerp, maxLateralSpeed, speedAt } from './pacing';
 
 /** Complete, rendering-free state of one run. Same seed + same starting habits + same inputs = same run. */
 export class Simulation {
+  readonly forks: Forks;
   readonly paths: SafePaths;
   readonly blocks: BlockField;
   readonly habits: Habits;
@@ -37,6 +39,15 @@ export class Simulation {
   lastNearMissSide = 0;
   narrowGaps = 0;
   lastNarrowPoints = 0;
+  hallucinations = 0;
+  lastHallucinationPoints = 0;
+  /** Score factor of the current lane behind a prediction gate; 0 = not in a lane. */
+  lane = 0;
+  /** Counts lanes entered, including changes between lanes. */
+  lanesEntered = 0;
+  /** Focus energy 0..1 and the real seconds of focus left. */
+  energy = 0;
+  focusLeft = 0;
   /** Latest remark of the network; `insights` counts them so the UI notices new ones. */
   insight: Insight | null = null;
   insights = 0;
@@ -45,7 +56,8 @@ export class Simulation {
     this.dt = 1 / t.stepHz;
     this.habits = new Habits(t);
     this.pressure = new Pressure(t);
-    this.paths = new SafePaths(t, seed, this.pressure);
+    this.forks = new Forks(t, seed);
+    this.paths = new SafePaths(t, seed, this.pressure, this.forks);
     this.blocks = new BlockField(t, seed, this.paths, this.pressure);
     this.reset(t, seed);
   }
@@ -60,6 +72,9 @@ export class Simulation {
     this.lastNearMissPoints = this.lastNearMissSide = 0;
     this.narrowGaps = this.lastNarrowPoints = this.insights = 0;
     this.insight = null;
+    this.hallucinations = this.lastHallucinationPoints = 0;
+    this.lane = this.lanesEntered = this.energy = this.focusLeft = 0;
+    this.forks.reset(t, seed);
     this.habits.reset(t, habits);
     this.observer.reset();
     this.commentator.reset();
@@ -81,7 +96,23 @@ export class Simulation {
 
   /** Score multiplier currently applied to everything the player earns. */
   get multiplier(): number {
-    return Math.max(1, this.combo) * this.novelty;
+    return Math.max(1, this.combo) * Math.max(1, this.lane) * this.novelty;
+  }
+
+  /** Game seconds per real second. The caller slows the loop; the step itself stays fixed. */
+  get timeScale(): number {
+    if (this.focusLeft <= 0) return 1;
+    const { duration, timeScale, easeIn, easeOut } = this.t.focus;
+    const k = Math.min(1, (duration - this.focusLeft) / easeIn, this.focusLeft / easeOut);
+    return lerp(1, timeScale, k);
+  }
+
+  /** Needs a full charge. Returns false when nothing happened. */
+  activateFocus(): boolean {
+    if (this.crashed || this.energy < 1 || this.focusLeft > 0) return false;
+    this.energy = 0;
+    this.focusLeft = this.t.focus.duration;
+    return true;
   }
 
   /** Advances one fixed step. `steer` is -1 (full left) to 1 (full right). */
@@ -90,6 +121,7 @@ export class Simulation {
     const { dt, t } = this;
     const input = Math.min(1, Math.max(-1, steer));
     this.time += dt;
+    if (this.focusLeft > 0) this.focusLeft = Math.max(0, this.focusLeft - dt / this.timeScale);
     this.prevX = this.x;
     this.prevZ = this.z;
 
@@ -103,11 +135,16 @@ export class Simulation {
       this.comboTime -= dt;
       if (this.comboTime <= 0) this.combo = this.comboTime = 0;
     }
+    const lane = this.forks.laneAt(this.paths.bandAt(this.x), this.z)?.factor ?? 0;
+    if (lane !== this.lane) {
+      this.lane = lane;
+      if (lane > 0) this.lanesEntered++;
+    }
     this.score += (this.z - this.prevZ) * t.score.perMetre * this.multiplier;
 
     this.pressure.update(this.habits, this.x, this.z);
     this.blocks.update(this.x, this.z);
-    this.crashed = this.blocks.sweep(this.prevX, this.prevZ, this.x, this.z, this.onNearMiss);
+    this.crashed = this.blocks.sweep(this.prevX, this.prevZ, this.x, this.z, this.onNearMiss, this.onFake);
     if (this.crashed) return;
 
     if (this.blocks.takeGate(this.x, this.prevZ, this.z)) {
@@ -133,8 +170,15 @@ export class Simulation {
     this.comboTime = score.comboWindow;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
     this.nearMisses++;
+    if (this.focusLeft <= 0) this.energy = Math.min(1, this.energy + this.t.focus.perNearMiss + 1e-9);
     this.lastNearMissPoints = score.nearMiss * this.multiplier;
     this.lastNearMissSide = side;
     this.score += this.lastNearMissPoints;
+  };
+
+  private readonly onFake = (): void => {
+    this.hallucinations++;
+    this.lastHallucinationPoints = this.t.score.hallucination * this.multiplier;
+    this.score += this.lastHallucinationPoints;
   };
 }
