@@ -1,0 +1,227 @@
+import { APP_NAME } from '../config/app';
+import { tuning } from '../config/tuning';
+import { formatNumber, text } from '../i18n/strings';
+import { SENSITIVITY, type Settings } from '../storage/storage';
+import { h } from './dom';
+
+export type Screen = 'menu' | 'run' | 'paused' | 'countdown' | 'crash' | 'result';
+
+export interface UiActions {
+  start(): void;
+  pause(): void;
+  resume(): void;
+  recalibrate(): void;
+  settingsChanged(): void;
+}
+
+export interface RunResult {
+  score: number;
+  distance: number;
+  nearMisses: number;
+  bestCombo: number;
+  bestScore: number;
+  isBest: boolean;
+}
+
+/** All menus and the HUD. Knows nothing about the simulation. */
+export class Ui {
+  private readonly score = h('div', 'score', '0');
+  private readonly combo = h('div', 'combo');
+  private readonly comboValue = h('b');
+  private readonly comboBar = h('i');
+  private readonly popup = h('div', 'popup');
+  private readonly count = h('div', 'count');
+  private readonly toast = h('div', 'toast');
+  private readonly menuBest = h('p', 'best');
+  private readonly menuHint = h('p', 'hint');
+  private readonly resultTitle = h('h2');
+  private readonly resultScore = h('div', 'big');
+  private readonly resultStats = h('dl', 'stats');
+  private readonly settingsPanel: HTMLElement;
+  private shownScore = -1;
+  private shownCombo = -1;
+  private popupTimer = 0;
+  private toastTimer = 0;
+
+  constructor(private readonly root: HTMLElement, private readonly settings: Settings, private readonly actions: UiActions) {
+    document.title = APP_NAME;
+    this.combo.append(this.comboValue, this.comboBar);
+
+    const pause = this.button('pause', '', () => actions.pause());
+    pause.setAttribute('aria-label', text('pause'));
+    pause.append(h('span'), h('span'));
+    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.combo), pause);
+
+    const menu = h(
+      'section', 'screen menu',
+      h('h1', '', APP_NAME),
+      h('p', 'tagline', text('tagline')),
+      h('div', 'row', this.button('primary', text('start'), () => actions.start()), this.settingsButton()),
+      this.menuHint,
+      this.menuBest,
+    );
+    const paused = h(
+      'section', 'screen paused',
+      h('h2', '', text('paused')),
+      h(
+        'div', 'row',
+        this.button('primary', text('resume'), () => actions.resume()),
+        this.button('', text('recalibrate'), () => {
+          actions.recalibrate();
+          this.showToast(text('recalibrated'));
+        }),
+        this.button('', text('restart'), () => actions.start()),
+        this.settingsButton(),
+      ),
+    );
+    const result = h(
+      'section', 'screen result',
+      this.resultTitle,
+      this.resultScore,
+      this.resultStats,
+      h('div', 'row', this.button('primary', text('again'), () => actions.start()), this.settingsButton()),
+    );
+    // Restarting must be effortless: the whole result screen is a button.
+    result.addEventListener('click', (e) => {
+      if (e.target instanceof Element && !e.target.closest('button')) actions.start();
+    });
+
+    this.settingsPanel = this.createSettings();
+    const rotate = h('div', 'rotate', h('span', 'phone'), h('p', '', text('rotate')), h('small', '', text('rotateHint')));
+    this.toast.setAttribute('role', 'status');
+    root.append(
+      h('div', 'tear'), hud, this.popup, this.count, menu, paused, result, this.settingsPanel, this.toast, rotate,
+    );
+  }
+
+  get settingsOpen(): boolean {
+    return this.settingsPanel.classList.contains('open');
+  }
+
+  show(screen: Screen): void {
+    this.root.dataset.screen = screen;
+    this.settingsPanel.classList.remove('open');
+    if (screen !== 'countdown') this.count.textContent = '';
+    if (screen === 'crash' || screen === 'menu') this.popup.classList.remove('show');
+  }
+
+  setMenu(best: number, hint: string): void {
+    this.menuBest.textContent = best > 0 ? `${text('best')} ${formatNumber(best)}` : '';
+    this.menuHint.textContent = hint;
+  }
+
+  setHud(score: number, combo: number, comboLeft: number): void {
+    const whole = Math.floor(score);
+    if (whole !== this.shownScore) {
+      this.shownScore = whole;
+      this.score.textContent = formatNumber(whole);
+    }
+    if (combo !== this.shownCombo) {
+      this.shownCombo = combo;
+      this.combo.classList.toggle('show', combo > 0);
+      this.comboValue.textContent = combo > 0 ? `x${combo}` : '';
+    }
+    if (combo > 0) this.comboBar.style.transform = `scaleX(${comboLeft.toFixed(3)})`;
+  }
+
+  showNearMiss(points: number): void {
+    this.popup.textContent = `${text('nearMiss')} +${formatNumber(points)}`;
+    this.popup.classList.remove('show');
+    void this.popup.offsetWidth; // restart the CSS animation
+    this.popup.classList.add('show');
+    window.clearTimeout(this.popupTimer);
+    this.popupTimer = window.setTimeout(() => this.popup.classList.remove('show'), tuning.flow.popupTime * 1000);
+  }
+
+  setCountdown(seconds: number): void {
+    const value = String(seconds);
+    if (this.count.textContent !== value) this.count.textContent = value;
+  }
+
+  setResult(r: RunResult): void {
+    this.resultTitle.textContent = r.isBest ? text('newBest') : text('crashed');
+    this.resultScore.textContent = formatNumber(r.score);
+    const stat = (name: string, value: string) => h('div', '', h('dt', '', name), h('dd', '', value));
+    this.resultStats.replaceChildren(
+      stat(text('distance'), `${formatNumber(r.distance)} m`),
+      stat(text('nearMisses'), formatNumber(r.nearMisses)),
+      stat(text('bestCombo'), `x${Math.max(1, r.bestCombo)}`),
+      stat(text('best'), formatNumber(r.bestScore)),
+    );
+  }
+
+  showToast(message: string): void {
+    this.toast.textContent = message;
+    this.toast.classList.add('show');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toast.classList.remove('show'), 4000);
+  }
+
+  private button(className: string, label: string, onClick: () => void): HTMLButtonElement {
+    const b = h('button', className, label);
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      b.blur(); // otherwise Space would press it again during the run
+      onClick();
+    });
+    return b;
+  }
+
+  private settingsButton(): HTMLButtonElement {
+    return this.button('', text('settings'), () => this.settingsPanel.classList.add('open'));
+  }
+
+  private createSettings(): HTMLElement {
+    const s = this.settings;
+    const changed = () => this.actions.settingsChanged();
+
+    const control = h('div', 'choice');
+    for (const [value, label] of [['tilt', text('controlTilt')], ['touch', text('controlTouch')]] as const) {
+      const b = this.button('', label, () => {
+        s.control = value;
+        mark();
+        changed();
+      });
+      b.dataset.value = value;
+      control.append(b);
+    }
+    const mark = () => {
+      for (const b of control.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.value === s.control));
+    };
+    mark();
+
+    const slider = h('input');
+    slider.type = 'range';
+    slider.min = String(SENSITIVITY.min);
+    slider.max = String(SENSITIVITY.max);
+    slider.step = String(SENSITIVITY.step);
+    slider.value = String(s.sensitivity);
+    const shown = h('output', '', s.sensitivity.toFixed(1));
+    slider.addEventListener('input', () => {
+      s.sensitivity = Number(slider.value);
+      shown.textContent = s.sensitivity.toFixed(1);
+      changed();
+    });
+
+    const toggle = (key: 'invert' | 'reduceMotion') => {
+      const box = h('input');
+      box.type = 'checkbox';
+      box.checked = s[key];
+      box.addEventListener('change', () => {
+        s[key] = box.checked;
+        changed();
+      });
+      return h('label', 'line', text(key), box);
+    };
+
+    return h(
+      'section', 'settings',
+      h('h2', '', text('settings')),
+      h('div', 'line', text('control'), control),
+      h('label', 'line', text('sensitivity'), h('span', 'slider', slider, shown)),
+      toggle('invert'),
+      toggle('reduceMotion'),
+      this.button('primary', text('close'), () => this.settingsPanel.classList.remove('open')),
+    );
+  }
+}
