@@ -2,7 +2,16 @@ import { devices, expect, test, type Page } from '@playwright/test';
 
 interface GameHandle {
   screen: string;
-  sim: { x: number; z: number; crashed: boolean; score: number };
+  sim: {
+    x: number;
+    vx: number;
+    z: number;
+    crashed: boolean;
+    score: number;
+    networkActive: boolean;
+    step(steer: number): void;
+    habits: { right: number; samples: number };
+  };
 }
 declare global {
   interface Window {
@@ -65,6 +74,27 @@ test('desktop: start, steer with keys, crash, instant restart, record survives r
 
   await page.reload();
   await expect(page.locator('.menu .best')).toContainText('Rekor');
+});
+
+test('the network shows its prediction after the warm-up and remembers the player', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await screenIs(page, 'run');
+  await expect(page.locator('.prediction')).toHaveText('');
+  await page.evaluate(() => {
+    const { sim } = window.__game;
+    while (!sim.networkActive) {
+      sim.step(0);
+      sim.crashed = false;
+    }
+    sim.habits.right = 0.95;
+    sim.habits.samples = 20;
+  });
+  await expect(page.locator('.prediction')).toHaveText(/tahmin %\d+/);
+  await crash(page);
+  await expect(page.locator('.analysis')).toHaveText(/Ağ .+\./);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('last-token')!).habits.right);
+  expect(saved).toBeGreaterThan(0.5);
 });
 
 test('pause, resume with countdown, and background handling', async ({ page }) => {
@@ -144,8 +174,8 @@ test.describe('phone', () => {
     await tilt(page, 28);
     await expect.poll(() => playerX(page)).toBeGreaterThan(0.8);
     await tilt(page, -12);
-    const x = await playerX(page);
-    await expect.poll(() => playerX(page)).toBeLessThan(x);
+    // Momentum carries on for a moment, so check the direction of travel, not the position.
+    await expect.poll(() => page.evaluate(() => window.__game.sim.vx)).toBeLessThan(0);
   });
 
   test('denied motion permission falls back to touch and says why', async ({ page }) => {

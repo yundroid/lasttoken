@@ -1,13 +1,21 @@
+import { DodgeObserver } from '../adapt/dodgeObserver';
+import { Habits, NO_HABITS, type HabitSnapshot } from '../adapt/habits';
+import { Commentator, type Insight } from '../adapt/insight';
+import { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
 import { BlockField } from '../world/blockField';
 import { SafePaths } from '../world/safePath';
 import { maxLateralSpeed, speedAt } from './pacing';
 
-/** Complete, rendering-free state of one run. Same seed + same inputs = same run. */
+/** Complete, rendering-free state of one run. Same seed + same starting habits + same inputs = same run. */
 export class Simulation {
   readonly paths: SafePaths;
   readonly blocks: BlockField;
+  readonly habits: Habits;
+  readonly pressure: Pressure;
   readonly dt: number;
+  private readonly observer = new DodgeObserver();
+  private readonly commentator = new Commentator();
 
   x = 0;
   z = 0;
@@ -27,15 +35,22 @@ export class Simulation {
   lastNearMissPoints = 0;
   /** 1 = block was on the right, -1 = on the left. */
   lastNearMissSide = 0;
+  narrowGaps = 0;
+  lastNarrowPoints = 0;
+  /** Latest remark of the network; `insights` counts them so the UI notices new ones. */
+  insight: Insight | null = null;
+  insights = 0;
 
   constructor(public t: SimTuning, public seed: number) {
     this.dt = 1 / t.stepHz;
-    this.paths = new SafePaths(t, seed);
-    this.blocks = new BlockField(t, seed, this.paths);
+    this.habits = new Habits(t);
+    this.pressure = new Pressure(t);
+    this.paths = new SafePaths(t, seed, this.pressure);
+    this.blocks = new BlockField(t, seed, this.paths, this.pressure);
     this.reset(t, seed);
   }
 
-  reset(t: SimTuning, seed: number): void {
+  reset(t: SimTuning, seed: number, habits: Readonly<HabitSnapshot> = NO_HABITS): void {
     this.t = t;
     this.seed = seed;
     this.x = this.z = this.prevX = this.prevZ = this.vx = this.time = 0;
@@ -43,13 +58,30 @@ export class Simulation {
     this.crashed = false;
     this.score = this.combo = this.comboTime = this.bestCombo = this.nearMisses = 0;
     this.lastNearMissPoints = this.lastNearMissSide = 0;
+    this.narrowGaps = this.lastNarrowPoints = this.insights = 0;
+    this.insight = null;
+    this.habits.reset(t, habits);
+    this.observer.reset();
+    this.commentator.reset();
+    this.pressure.reset(t);
+    this.pressure.update(this.habits, 0, 0);
     this.paths.reset(t, seed);
     this.blocks.reset(t, seed, 0);
   }
 
+  /** False during the warm-up at the start of a run. */
+  get networkActive(): boolean {
+    return this.t.adapt.strength > 0 && this.z >= this.pressure.startZ;
+  }
+
+  /** Bonus factor for unpredictable play. */
+  get novelty(): number {
+    return this.networkActive ? this.habits.novelty : 1;
+  }
+
   /** Score multiplier currently applied to everything the player earns. */
   get multiplier(): number {
-    return Math.max(1, this.combo);
+    return Math.max(1, this.combo) * this.novelty;
   }
 
   /** Advances one fixed step. `steer` is -1 (full left) to 1 (full right). */
@@ -73,8 +105,26 @@ export class Simulation {
     }
     this.score += (this.z - this.prevZ) * t.score.perMetre * this.multiplier;
 
+    this.pressure.update(this.habits, this.x, this.z);
     this.blocks.update(this.x, this.z);
     this.crashed = this.blocks.sweep(this.prevX, this.prevZ, this.x, this.z, this.onNearMiss);
+    if (this.crashed) return;
+
+    if (this.blocks.takeGate(this.x, this.prevZ, this.z)) {
+      this.narrowGaps++;
+      this.lastNarrowPoints = t.score.narrowGap * this.multiplier;
+      this.score += this.lastNarrowPoints;
+    }
+    this.commentator.tick(dt);
+    const dodge = this.observer.step(t, this.blocks, this.x, this.z, this.speed, input);
+    if (dodge) {
+      const remark = this.commentator.comment(t, this.habits, dodge, this.networkActive);
+      this.habits.learn(dodge);
+      if (remark) {
+        this.insight = remark;
+        this.insights++;
+      }
+    }
   }
 
   private readonly onNearMiss = (_gap: number, side: number): void => {
@@ -83,7 +133,7 @@ export class Simulation {
     this.comboTime = score.comboWindow;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
     this.nearMisses++;
-    this.lastNearMissPoints = score.nearMiss * this.combo;
+    this.lastNearMissPoints = score.nearMiss * this.multiplier;
     this.lastNearMissSide = side;
     this.score += this.lastNearMissPoints;
   };

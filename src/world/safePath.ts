@@ -1,3 +1,4 @@
+import type { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
 import { difficultyAt, lerp, maxLateralSpeed, speedAt } from '../core/pacing';
 import { hash01 } from '../core/rng';
@@ -25,7 +26,7 @@ export class SafePaths {
   extentLo = 0;
   extentHi = 0;
 
-  constructor(private t: SimTuning, private seed: number) {
+  constructor(private t: SimTuning, private seed: number, private readonly pressure: Pressure) {
     this.reset(t, seed);
   }
 
@@ -99,7 +100,9 @@ export class SafePaths {
       // Slope limit shrinks with distance, so the segment's end is the strict bound.
       const reach = (this.slopeLimit(z1) * (z1 - z0)) / SMOOTHSTEP_PEAK;
       const amount = reach * lerp(0.35, 1, hash01(this.seed, SALT_REACH, band, i));
-      const dx = hash01(this.seed, SALT_SIDE, band, i) < 0.5 ? -amount : amount;
+      // The path leans away from the side the player keeps dodging to.
+      const leftShare = 0.5 + this.pressure.sideAt(z0) * this.t.adapt.pathShift;
+      const dx = hash01(this.seed, SALT_SIDE, band, i) < leftShare ? -amount : amount;
       const mid = band * path.bandWidth;
       const limit = path.bandWidth / 2 - path.halfWidthEasy - 1;
       x1 = Math.abs(x0 + dx - mid) > limit ? x0 - dx : x0 + dx;

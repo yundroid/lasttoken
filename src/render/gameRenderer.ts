@@ -1,12 +1,12 @@
 import {
-  BackSide, Color, DynamicDrawUsage, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
+  BackSide, Color, DoubleSide, DynamicDrawUsage, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
   Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer,
 } from 'three';
 import type { LayerPalette } from '../config/layers';
 import { tuning } from '../config/tuning';
 import type { Simulation } from '../core/simulation';
-import { MAX_BLOCKS } from '../world/blockField';
-import { createTowerGeometry } from './blockGeometry';
+import { MAX_BLOCKS, SLOTS } from '../world/blockField';
+import { createGateGeometry, createTowerGeometry } from './blockGeometry';
 import { PathRibbon } from './pathRibbon';
 import { QualityController } from './quality';
 import * as shaders from './shaders';
@@ -16,6 +16,9 @@ const RAD = Math.PI / 180;
 const REBASE = 512;
 /** Common multiple of all ground pattern periods (6 x 100 lanes hash, 12, 24). */
 const GROUND_PERIOD = 600;
+const MAX_GATES = 128;
+const GATE_HEIGHT = 5;
+const GATE_DEPTH = 3;
 const TOKEN_DISTANCE = 1;
 const TOKEN_SIZE = 0.13;
 
@@ -37,6 +40,7 @@ export class GameRenderer {
   private readonly camera = new PerspectiveCamera(60, 2, 0.05, 400);
   private readonly world = new Group();
   private readonly blocks: InstancedMesh;
+  private readonly gates: InstancedMesh;
   private readonly tint = new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS), 1);
   private readonly ground: ShaderMaterial;
   private readonly token: ShaderMaterial;
@@ -94,7 +98,22 @@ export class GameRenderer {
     );
     this.blocks.instanceMatrix.setUsage(DynamicDrawUsage);
     this.blocks.frustumCulled = false;
-    this.world.add(this.blocks);
+    this.gates = new InstancedMesh(
+      createGateGeometry(),
+      new ShaderMaterial({
+        vertexShader: shaders.GATE_VERTEX,
+        fragmentShader: shaders.GATE_FRAGMENT,
+        uniforms: { uColor: c(palette.reward), uView: fog.uView },
+        transparent: true,
+        depthWrite: false,
+        side: DoubleSide,
+      }),
+      MAX_GATES,
+    );
+    this.gates.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.gates.frustumCulled = false;
+    this.gates.renderOrder = 2;
+    this.world.add(this.blocks, this.gates);
 
     this.token = new ShaderMaterial({
       vertexShader: shaders.TOKEN_VERTEX,
@@ -182,7 +201,9 @@ export class GameRenderer {
     this.originZ = oz;
     const m = this.blocks.instanceMatrix.array as Float32Array;
     const tint = this.tint.array as Float32Array;
+    const gate = this.gates.instanceMatrix.array as Float32Array;
     let n = 0;
+    let gates = 0;
     for (let i = 0; i < MAX_BLOCKS; i++) {
       if (!b.active[i]) continue;
       const o = n * 16;
@@ -195,7 +216,19 @@ export class GameRenderer {
       m[o + 15] = 1;
       tint[n] = b.tint[i]!;
       n++;
+      if (b.gate[i] && gates < MAX_GATES) {
+        const right = i % SLOTS === SLOTS - 1 ? i - SLOTS + 1 : i + 1;
+        const g = gates++ * 16;
+        gate[g] = b.x0[right]! - b.x1[i]!;
+        gate[g + 5] = GATE_HEIGHT;
+        gate[g + 10] = GATE_DEPTH;
+        gate[g + 12] = (b.x1[i]! + b.x0[right]!) / 2 - ox;
+        gate[g + 14] = oz - (b.z0[i]! + b.z1[i]!) / 2;
+        gate[g + 15] = 1;
+      }
     }
+    this.gates.count = gates;
+    this.gates.instanceMatrix.needsUpdate = true;
     this.blocks.count = n;
     this.blocks.instanceMatrix.needsUpdate = true;
     this.tint.needsUpdate = true;

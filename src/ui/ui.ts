@@ -1,6 +1,6 @@
 import { APP_NAME } from '../config/app';
 import { tuning } from '../config/tuning';
-import { formatNumber, text } from '../i18n/strings';
+import { formatFactor, formatNumber, text } from '../i18n/strings';
 import { SENSITIVITY, type Settings } from '../storage/storage';
 import { h } from './dom';
 
@@ -21,6 +21,8 @@ export interface RunResult {
   bestCombo: number;
   bestScore: number;
   isBest: boolean;
+  /** One sentence by the network about this run. */
+  analysis: string;
 }
 
 /** All menus and the HUD. Knows nothing about the simulation. */
@@ -29,6 +31,8 @@ export class Ui {
   private readonly speed = h('div', 'speed');
   private readonly speedValue = h('b');
   private readonly speedBar = h('i');
+  private readonly prediction = h('div', 'prediction');
+  private readonly insight = h('div', 'insight');
   private readonly combo = h('div', 'combo');
   private readonly comboValue = h('b');
   private readonly comboBar = h('i');
@@ -39,12 +43,15 @@ export class Ui {
   private readonly menuHint = h('p', 'hint');
   private readonly resultTitle = h('h2');
   private readonly resultScore = h('div', 'big');
+  private readonly resultAnalysis = h('p', 'analysis');
   private readonly resultStats = h('dl', 'stats');
   private readonly settingsPanel: HTMLElement;
   private shownScore = -1;
   private shownSpeed = -1;
   private shownCombo = -1;
+  private shownPrediction = '';
   private popupTimer = 0;
+  private insightTimer = 0;
   private toastTimer = 0;
 
   constructor(private readonly root: HTMLElement, private readonly settings: Settings, private readonly actions: UiActions) {
@@ -55,7 +62,7 @@ export class Ui {
     const pause = this.button('pause', '', () => actions.pause());
     pause.setAttribute('aria-label', text('pause'));
     pause.append(h('span'), h('span'));
-    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.speed, this.combo), pause);
+    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.speed, this.prediction, this.combo), pause);
 
     const menu = h(
       'section', 'screen menu',
@@ -83,6 +90,7 @@ export class Ui {
       'section', 'screen result',
       this.resultTitle,
       this.resultScore,
+      this.resultAnalysis,
       this.resultStats,
       h('div', 'row', this.button('primary', text('again'), () => actions.start()), this.settingsButton()),
     );
@@ -95,7 +103,7 @@ export class Ui {
     const rotate = h('div', 'rotate', h('span', 'phone'), h('p', '', text('rotate')), h('small', '', text('rotateHint')));
     this.toast.setAttribute('role', 'status');
     root.append(
-      h('div', 'tear'), hud, this.popup, this.count, menu, paused, result, this.settingsPanel, this.toast, rotate,
+      h('div', 'tear'), hud, this.popup, this.insight, this.count, menu, paused, result, this.settingsPanel, this.toast, rotate,
     );
   }
 
@@ -107,7 +115,10 @@ export class Ui {
     this.root.dataset.screen = screen;
     this.settingsPanel.classList.remove('open');
     if (screen !== 'countdown') this.count.textContent = '';
-    if (screen === 'crash' || screen === 'menu') this.popup.classList.remove('show');
+    if (screen !== 'run') {
+      this.popup.classList.remove('show');
+      this.insight.classList.remove('show');
+    }
   }
 
   setMenu(best: number, hint: string): void {
@@ -138,8 +149,26 @@ export class Ui {
     this.speedBar.style.transform = `scaleX(${Math.min(1, share).toFixed(3)})`;
   }
 
-  showNearMiss(points: number): void {
-    this.popup.textContent = `${text('nearMiss')} +${formatNumber(points)}`;
+  /** `share` 0..1 = how well the network predicts the player, null = still watching. */
+  setPrediction(share: number | null, bonus: number): void {
+    const factor = bonus >= 1.05 ? `  ${formatFactor(bonus)}` : '';
+    const value = share === null ? '' : `${text('prediction')} %${Math.round(share * 100)}${factor}`;
+    if (value === this.shownPrediction) return;
+    this.shownPrediction = value;
+    this.prediction.textContent = value;
+    this.prediction.classList.toggle('bonus', factor !== '');
+  }
+
+  /** The network talks to the player. */
+  showInsight(message: string): void {
+    this.insight.textContent = message;
+    this.insight.classList.add('show');
+    window.clearTimeout(this.insightTimer);
+    this.insightTimer = window.setTimeout(() => this.insight.classList.remove('show'), tuning.flow.insightTime * 1000);
+  }
+
+  showPoints(label: string, points: number): void {
+    this.popup.textContent = `${label} +${formatNumber(points)}`;
     this.popup.classList.remove('show');
     void this.popup.offsetWidth; // restart the CSS animation
     this.popup.classList.add('show');
@@ -154,6 +183,7 @@ export class Ui {
 
   setResult(r: RunResult): void {
     this.resultTitle.textContent = r.isBest ? text('newBest') : text('crashed');
+    this.resultAnalysis.textContent = r.analysis;
     this.resultScore.textContent = formatNumber(r.score);
     const stat = (name: string, value: string) => h('div', '', h('dt', '', name), h('dd', '', value));
     this.resultStats.replaceChildren(

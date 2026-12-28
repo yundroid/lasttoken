@@ -12,7 +12,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 ## Commands
 - `npm run dev`: dev server (`?debug=1` developer panel, `?seed=7` fixed seed)
 - `npm run check`: lint, typecheck, unit tests, build (run before every push)
-- `npm run test`: Vitest, including the 200-seed autopilot proof
+- `npm run test`: Vitest, including the 200-seed autopilot proofs (normal and with the network at full strength)
 - `npm run android`: build and copy the web game into `android/`; the APK itself is built by `.github/workflows/android.yml`
 - `npm run build && npm run e2e`: Playwright against the production build
 
@@ -20,7 +20,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - `src/config/`: every tunable number, colour and the game name (`APP_NAME`; also written in `public/manifest.webmanifest`)
 - `src/core/`: `Simulation` (one run), fixed 120 Hz `FixedLoop`, seeded hash, pacing, autopilot
 - `src/world/`: `SafePaths` first, then `BlockField` carves blocks around them; swept collision
-- `src/adapt/`: habit model (added in stage 2)
+- `src/adapt/`: the learning network. `DodgeObserver` finds decisions, `Habits` averages them, `Pressure` freezes the reaction per 16 m stretch before it is built, `insight.ts` picks remarks and the result sentence
 - `src/input/`: `tiltMath` (pure) + `TiltInput` (all platform differences) + `DigitalInput`
 - `src/render/`: Three.js only here. Reads the simulation, never writes to it
 - `src/ui/`, `src/i18n/`, `src/storage/`: DOM, texts, versioned save
@@ -33,12 +33,14 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 3. There is always a passable way. Nothing (events, difficulty, adaptation) may break the safe path. The autopilot test must pass on 200 seeds × 10,000 m.
 4. The safe path uses at most 60% of the lateral speed available at that point.
 5. `core`, `world`, `adapt` import neither Three.js nor DOM, and never use `Math.random` or the clock (enforced by ESLint).
-6. Same seed + same steering = same run. Simulation tuning is snapshotted at run start.
+6. Same seed + same starting habits + same steering = same run. Simulation tuning is snapshotted at run start.
 7. Crash to playing again takes under 1 second.
 8. No allocation per frame during a run: reuse the pools and typed arrays.
 9. Must not resemble other games, see GDD §3.
 
 ## Pitfalls
+- World builders must read habits through `Pressure`, never from `Habits` directly: otherwise blocks and safe path could disagree, or a debug view could change the world.
+- The network's reaction reaches the player only after the already visible world has passed (about 9 s at the start, 3 s at top speed).
 - `screen.orientation.angle` has opposite signs on iOS and Android for the same pose. `TiltInput` decides the landscape side from gravity; do not "simplify" this.
 - In the background animation frames stop, so the first frame afterwards has a huge time gap. Timers must use the clamped `dt`.
 - Rows of blocks are shifted sideways at random. Without it, slot borders line up into straight lanes that never crash.

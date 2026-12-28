@@ -12,6 +12,8 @@ export interface LayerPalette {
   blockTop: number;
   blockLine: number;
   blockLight: number;
+  /** Light curtain in rewarded narrow gaps. */
+  reward: number;
   token: number;
 }
 
@@ -27,5 +29,6 @@ export const DATA_CITY: LayerPalette = {
   blockTop: 0xf0a077,
   blockLine: 0x2c1430,
   blockLight: 0xffdca0,
+  reward: 0xd6fff4,
   token: 0xfffbe8,
 };

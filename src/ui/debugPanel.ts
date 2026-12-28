@@ -1,4 +1,5 @@
 import './debugPanel.css';
+import type { Habits } from '../adapt/habits';
 import { tuning } from '../config/tuning';
 import { h } from './dom';
 
@@ -10,6 +11,9 @@ export interface DebugInfo {
   time: number;
   tiltAngle: number;
   steer: number;
+  habits: Habits;
+  /** Side reaction built into the world at the player's position. */
+  pressure: number;
 }
 
 export interface DebugOptions {
@@ -50,6 +54,9 @@ export class DebugPanel {
       ['density hard', group(sim.blocks), 'densityHard', 0.1, 0.95, 0.01],
       ['path easy', group(sim.path), 'halfWidthEasy', 1.5, 6, 0.1],
       ['path hard', group(sim.path), 'halfWidthHard', 0.8, 3, 0.1],
+      ['network', group(sim.adapt), 'strength', 0, 1, 0.1],
+      ['net warm-up s', group(sim.adapt), 'warmup', 0, 30, 1],
+      ['learn rate', group(sim.adapt), 'learnRate', 0.05, 0.5, 0.01],
       ['near miss m', group(sim.score), 'nearMissDistance', 0.2, 1.5, 0.05],
     ];
 
@@ -81,7 +88,9 @@ export class DebugPanel {
       `seed ${info.seed}`,
       `speed ${info.speed.toFixed(1)} m/s  time ${info.time.toFixed(1)} s`,
       `tilt ${info.tiltAngle.toFixed(1)}°  steer ${info.steer.toFixed(2)}`,
-      'habits: stage 2',
+      `right ${pct(info.habits.right)}  wide ${pct(info.habits.wide)}  samples ${info.habits.samples}`,
+      `early ${pct(info.habits.early)}  hard ${pct(info.habits.hard)}`,
+      `bias ${info.habits.sideBias.toFixed(2)}  here ${info.pressure.toFixed(2)}`,
     ].join('\n');
   }
 
@@ -93,6 +102,8 @@ export class DebugPanel {
     return h('label', '', label, box);
   }
 }
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 function slider([label, target, key, min, max, step]: Slider): HTMLElement {
   const input = h('input');

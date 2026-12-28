@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NO_HABITS } from '../../src/adapt/habits';
 import { defaultSave, parseSave } from '../../src/storage/storage';
 
 describe('save data', () => {
@@ -8,6 +9,14 @@ describe('save data', () => {
     save.settings.control = 'touch';
     save.settings.sensitivity = 1.4;
     expect(parseSave(JSON.stringify(save))).toEqual(save);
+  });
+
+  it('keeps records from stage 1 and rejects damaged habits', () => {
+    const old = parseSave('{"version":1,"bestScore":500,"settings":{}}');
+    expect(old.bestScore).toBe(500);
+    expect(old.habits).toEqual(NO_HABITS);
+    const bad = parseSave('{"version":1,"habits":{"right":7,"wide":0.8,"samples":-3}}');
+    expect(bad.habits).toEqual({ ...NO_HABITS, wide: 0.8 });
   });
 
   it('survives missing, broken and unknown data', () => {
