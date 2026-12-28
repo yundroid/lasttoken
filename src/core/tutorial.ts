@@ -15,6 +15,8 @@ export function tutorialTuning(base: SimTuning): SimTuning {
   t.hallucination.certainFrom = (steer + dodge) * speed;
   t.hallucination.certainTo = (steer + dodge + fake) * speed;
   t.fork.first = Infinity;
+  t.events.first = Infinity;
+  t.layers.start = 0;
   t.adapt.strength = 0;
   return t;
 }

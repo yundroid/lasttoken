@@ -56,7 +56,7 @@ export interface SimTuning {
     hallucination: number;
   };
   /** Fake blocks. From `certainFrom` to `certainTo` every block is fake (tutorial). */
-  hallucination: { from: number; chance: number; certainFrom: number; certainTo: number };
+  hallucination: { from: number; chance: number; dreamChance: number; certainFrom: number; certainTo: number };
   /** Prediction gates. Times are in seconds at the local speed. */
   fork: {
     first: number;
@@ -73,7 +73,23 @@ export interface SimTuning {
     widthRisky: number;
     widthSafe: number;
   };
-  focus: { perNearMiss: number; duration: number; timeScale: number; easeIn: number; easeOut: number };
+  /** World layers follow each other along the way and repeat. `start` is the first one's index. */
+  layers: { start: number; first: number; length: number };
+  /** Times in seconds at the local speed. */
+  events: {
+    first: number;
+    afterFork: number;
+    duration: number;
+    warning: number;
+    ramp: number;
+    overheatSpeed: number;
+    overheatScore: number;
+    /** Retraining: how far blocks slide at most. */
+    drift: number;
+  };
+  /** Forgiven crashes: the player passes through everything for `ghost` seconds. */
+  rescue: { count: number; ghost: number };
+  focus: { startEnergy: number; perNearMiss: number; duration: number; timeScale: number; easeIn: number; easeOut: number };
   /** The learning network. Rule: density changes by at most 35%, never in the first 15 s. */
   adapt: {
     /** 0 switches every reaction off, 1 = full effect. */
@@ -145,7 +161,7 @@ export const tuning = {
       wideChance: 0.16,
     },
     score: { perMetre: 1, nearMiss: 25, nearMissDistance: 0.6, comboWindow: 2, comboMax: 8, narrowGap: 60, hallucination: 150 },
-    hallucination: { from: 350, chance: 0.07, certainFrom: -1, certainTo: -1 },
+    hallucination: { from: 350, chance: 0.07, dreamChance: 0.18, certainFrom: -1, certainTo: -1 },
     fork: {
       first: 700,
       pause: 20,
@@ -159,11 +175,14 @@ export const tuning = {
       widthRisky: 0.65,
       widthSafe: 1.3,
     },
-    focus: { perNearMiss: 0.2, duration: 2.5, timeScale: 0.45, easeIn: 0.2, easeOut: 0.35 },
+    layers: { start: 0, first: 900, length: 1600 },
+    events: { first: 370, afterFork: 5, duration: 7.6, warning: 2, ramp: 0.8, overheatSpeed: 1.22, overheatScore: 2, drift: 5 },
+    rescue: { count: 0, ghost: 1.4 },
+    focus: { startEnergy: 0, perNearMiss: 0.2, duration: 2.5, timeScale: 0.45, easeIn: 0.2, easeOut: 0.35 },
     adapt: {
       strength: 1,
       warmup: 15,
-      learnRate: 0.2,
+      learnRate: 0.24,
       confidentAfter: 6,
       carrySamples: 4,
       deadBand: 0.2,
@@ -232,7 +251,17 @@ export const tuning = {
   /** Input locks: time after a crash before a tap restarts. Touch players are still pressing. */
   crash: { effectTime: 0.45, shake: 0.35, pullBack: 1.6, inputLock: 0.3, inputLockTouch: 0.6 },
   /** A gap between frames longer than interruptGap means the app was in the background. */
-  flow: { resumeCountdown: 3, maxFrame: 0.1, interruptGap: 1, popupTime: 0.7, insightTime: 2 },
+  flow: { resumeCountdown: 3, maxFrame: 0.1, interruptGap: 1, popupTime: 0.7, insightTime: 2, eventTime: 2.6 },
+  worldLook: {
+    /** The next layer's light fades in over this many metres before its border. */
+    blend: 120,
+    /** Context loss: view shrinks to this share, but never below this many seconds ahead. */
+    lostView: 0.5,
+    lostSeconds: 1.8,
+    /** Retraining: blocks have settled this many seconds before the player arrives. */
+    settleSeconds: 1.4,
+    settleLength: 60,
+  },
   quality: { maxPixelRatio: 2, minScale: 0.5, stepDown: 0.85, targetFps: 52, sampleTime: 1.5 },
   /** Seconds a tilt player may run without sensor data before touch takes over. */
   sensorTimeout: 1,

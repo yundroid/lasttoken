@@ -11,7 +11,7 @@ const t = tuning.sim;
 describe('hallucinations', () => {
   it('are passed through, pay once and never count as a near miss', () => {
     const only = structuredClone(t);
-    only.hallucination = { from: 0, chance: 0, certainFrom: 0, certainTo: 1e9 };
+    only.hallucination = { from: 0, chance: 0, dreamChance: 0, certainFrom: 0, certainTo: 1e9 };
     const sim = new Simulation(only, 4);
     let last = 0;
     while (sim.z < 2000) {

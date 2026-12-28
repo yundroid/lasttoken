@@ -10,7 +10,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - No keys, certificates or passwords in the repo.
 
 ## Commands
-- `npm run dev`: dev server (`?debug=1` developer panel, `?seed=7` fixed seed)
+- `npm run dev`: dev server (`?debug=1` developer panel, `?seed=7` fixed seed, `?debug=1&layer=1..4` start layer)
 - `npm run check`: lint, typecheck, unit tests, build (run before every push)
 - `npm run test`: Vitest, including the 200-seed autopilot proofs (normal and with the network at full strength)
 - `npm run android`: build and copy the web game into `android/`; the APK itself is built by `.github/workflows/android.yml`
@@ -22,6 +22,9 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - `src/world/`: `SafePaths` first, then `BlockField` carves blocks around them; swept collision
 - `src/adapt/`: the learning network. `DodgeObserver` finds decisions, `Habits` averages them, `Pressure` freezes the reaction per 16 m stretch before it is built, `insight.ts` picks remarks and the result sentence
 - `src/world/forks.ts`: prediction gates. Every lateral band becomes a lane, alternately safe and risky; the lane under the player decides the factor
+- `src/world/events.ts`: timetable of world events, placed between prediction gates. Only `overheat` changes the simulation; the others are drawn by the renderer
+- `src/config/layers.ts`, `src/render/blockGeometry.ts`, `STYLE` in `shaders.ts`: colours, block shapes and surfaces of the four layers. `layerAt` decides which one is where
+- `src/config/shop.ts`, `src/core/shop.ts`, `src/ui/shopPanel.ts`: the workshop. Bought features are written into the tuning of a run by `applyPerks`
 - `src/core/tutorial.ts`: the 20-second lesson, a normal simulation with gentle tuning in which hits are forgiven
 - `src/audio/`: all sounds are synthesised in the menu, in small pieces (`synth.ts`), no audio files; music layers fade in with speed
 - `src/input/`: `tiltMath` (pure) + `TiltInput` (all platform differences) + `DigitalInput`
@@ -42,6 +45,10 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 9. Must not resemble other games, see GDD §3.
 
 ## Pitfalls
+- Bright lines across a block are the mark of hallucinations. No real block of any layer may have them.
+- Anything that changes speed must go through `WorldEvents.speedFactor`, because the safe path plans with it.
+- Every new text needs both tables in `strings.ts`. A change of language rebuilds the whole `Ui`; keep no other references to its elements.
+- Block shapes must stay inside the unit footprint and fill it at the bottom, see `SHAPES`.
 - Focus slows the time fed into the fixed loop, never the 120 Hz step itself.
 - Blocks beside a rewarded narrow gap must be real, and a real block must never look like a hallucination.
 - E2E tests about real runs mark the lesson as done first; only tests titled "first start" see it.

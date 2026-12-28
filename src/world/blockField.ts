@@ -1,6 +1,6 @@
 import type { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
-import { difficultyAt, lerp, speedAt } from '../core/pacing';
+import { difficultyAt, DREAM, layerAt, lerp, speedAt } from '../core/pacing';
 import { hash01 } from '../core/rng';
 import { segmentBoxDistance } from './geometry';
 import type { SafePaths } from './safePath';
@@ -19,6 +19,7 @@ const SALT_HEIGHT = 27;
 const SALT_SHIFT = 28;
 const SALT_NARROW = 29;
 const SALT_FAKE = 30;
+const SALT_DRIFT = 31;
 /** Extra clear length in front of and behind a block when carving the path. */
 const PATH_MARGIN = 0.5;
 
@@ -38,6 +39,8 @@ export class BlockField {
   readonly gate = new Uint8Array(MAX_BLOCKS);
   /** 1 = hallucination: looks unstable and can be passed through. */
   readonly fake = new Uint8Array(MAX_BLOCKS);
+  /** Retraining: sideways offset the block is drawn with while still far away. Collision ignores it. */
+  readonly drift = new Float64Array(MAX_BLOCKS);
   /** Smallest gap to the player while passing; -1 once the pass was reported. */
   private readonly gap = new Float64Array(MAX_BLOCKS);
 
@@ -287,8 +290,10 @@ export class BlockField {
     const h = this.t.hallucination;
     const certain = rowZ >= h.certainFrom && rowZ < h.certainTo;
     // Narrow gaps promise two real walls, so their blocks are never fake.
-    const unstable = rowZ >= h.from && aligned === 1 && hash01(this.seed, SALT_FAKE, row, slot) < h.chance;
+    const unstable = rowZ >= h.from && aligned === 1 && hash01(this.seed, SALT_FAKE, row, slot) < (layerAt(this.t, rowZ) === DREAM ? h.dreamChance : h.chance);
     this.fake[i] = certain || unstable ? 1 : 0;
+    const moving = aligned === 1 && this.paths.events.at(rowZ) === 'retraining';
+    this.drift[i] = moving ? (hash01(this.seed, SALT_DRIFT, row, slot) * 2 - 1) * this.t.events.drift : 0;
     const tall = hash01(this.seed, SALT_HEIGHT, row, slot);
     this.height[i] = lerp(b.minHeight, b.maxHeight, tall * tall);
     this.tint[i] = hash01(this.seed, SALT_HEIGHT, slot, row);

@@ -1,14 +1,17 @@
 import {
   BackSide, Color, DoubleSide, DynamicDrawUsage, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh,
-  Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderer,
+  Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, Vector4, WebGLRenderer,
 } from 'three';
-import type { LayerPalette } from '../config/layers';
+import { LAYERS, SIGNS } from '../config/layers';
+import type { Look } from '../config/shop';
 import { tuning } from '../config/tuning';
+import { layerAt, layersPassed } from '../core/pacing';
 import type { Simulation } from '../core/simulation';
 import { MAX_BLOCKS, SLOTS } from '../world/blockField';
-import { createGateGeometry, createTowerGeometry } from './blockGeometry';
+import { createBlockGeometry, createGateGeometry, SHAPES } from './blockGeometry';
 import type { Lane } from '../world/forks';
 import { ForkGates } from './forkGates';
+import { NoiseCloud } from './noise';
 import { PathRibbon } from './pathRibbon';
 import { QualityController } from './quality';
 import * as shaders from './shaders';
@@ -21,6 +24,9 @@ const GROUND_PERIOD = 600;
 const MAX_GATES = 128;
 const GATE_HEIGHT = 5;
 const GATE_DEPTH = 3;
+/** Colours that change gradually from one layer to the next. */
+const BLENDED = ['skyTop', 'skyMid', 'horizon', 'sun', 'ground', 'groundLine', 'reward'] as const;
+const PALETTES = LAYERS.map((layer) => BLENDED.map((key) => new Color(layer[key])));
 const TOKEN_DISTANCE = 1;
 const TOKEN_SIZE = 0.13;
 
@@ -32,6 +38,7 @@ export interface FrameView {
   /** 0 while running, then 0..1 through the crash effect. */
   crash: number;
   reduceMotion: boolean;
+  look: Look;
 }
 
 export class GameRenderer {
@@ -41,12 +48,18 @@ export class GameRenderer {
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(60, 2, 0.05, 400);
   private readonly world = new Group();
-  private readonly blocks: InstancedMesh;
+  /** One pool per layer; at most two of them are in view. */
+  private readonly blocks: InstancedMesh[] = [];
+  private readonly info: InstancedBufferAttribute[] = [];
+  private readonly colors = BLENDED.map(() => new Color());
+  private readonly mix = { value: new Vector4() };
+  private readonly viewRange = { value: tuning.sim.blocks.viewDistance };
+  private readonly settle = { value: 60 };
+  private readonly noise: NoiseCloud;
+  private shownLook: Look | null = null;
   private readonly gates: InstancedMesh;
-  private readonly fake = new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS), 1);
   private readonly time = { value: 0 };
   private readonly forks: ForkGates;
-  private readonly tint = new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS), 1);
   private readonly ground: ShaderMaterial;
   private readonly token: ShaderMaterial;
   private readonly tokenMesh: Mesh;
@@ -57,17 +70,18 @@ export class GameRenderer {
   private lean = 0;
   private pulse = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement, palette: LayerPalette, laneLabel: (lane: Lane) => [string, string]) {
+  constructor(private readonly canvas: HTMLCanvasElement, laneLabel: (lane: Lane) => [string, string]) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     const c = (hex: number) => ({ value: new Color(hex) });
-    const fog = { uFog: c(palette.horizon), uView: { value: tuning.sim.blocks.viewDistance } };
+    const blended = (key: (typeof BLENDED)[number]) => ({ value: this.colors[BLENDED.indexOf(key)]! });
+    const fog = { uFog: blended('horizon'), uView: this.viewRange };
 
     const sky = new Mesh(
       new IcosahedronGeometry(10, 3),
       new ShaderMaterial({
         vertexShader: shaders.SKY_VERTEX,
         fragmentShader: shaders.SKY_FRAGMENT,
-        uniforms: { uFog: fog.uFog, uTop: c(palette.skyTop), uMid: c(palette.skyMid), uSun: c(palette.sun) },
+        uniforms: { uFog: fog.uFog, uTop: blended('skyTop'), uMid: blended('skyMid'), uSun: blended('sun'), uMix: this.mix },
         side: BackSide,
         depthWrite: false,
       }),
@@ -78,39 +92,47 @@ export class GameRenderer {
     this.ground = new ShaderMaterial({
       vertexShader: shaders.GROUND_VERTEX,
       fragmentShader: shaders.GROUND_FRAGMENT,
-      uniforms: { ...fog, uGround: c(palette.ground), uLine: c(palette.groundLine), uOffset: { value: { x: 0, y: 0 } } },
+      uniforms: { ...fog, uGround: blended('ground'), uLine: blended('groundLine'), uOffset: { value: { x: 0, y: 0 } } },
     });
     const ground = new Mesh(new PlaneGeometry(420, 420).rotateX(-Math.PI / 2), this.ground);
     ground.frustumCulled = false;
 
-    const towers = createTowerGeometry();
-    towers.setAttribute('aTint', this.tint.setUsage(DynamicDrawUsage));
-    towers.setAttribute('aFake', this.fake.setUsage(DynamicDrawUsage));
-    this.blocks = new InstancedMesh(
-      towers,
-      new ShaderMaterial({
-        vertexShader: shaders.BLOCK_VERTEX,
-        fragmentShader: shaders.BLOCK_FRAGMENT,
-        uniforms: {
-          ...fog,
-          uFront: c(palette.blockFront),
-          uSide: c(palette.blockSide),
-          uTopColor: c(palette.blockTop),
-          uLine: c(palette.blockLine),
-          uLight: c(palette.blockLight),
-          uTime: this.time,
-        },
-      }),
-      MAX_BLOCKS,
-    );
-    this.blocks.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.blocks.frustumCulled = false;
+    LAYERS.forEach((palette, style) => {
+      const geometry = createBlockGeometry(SHAPES[style]!);
+      const info = new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS * 3), 3).setUsage(DynamicDrawUsage);
+      geometry.setAttribute('aInfo', info);
+      const mesh = new InstancedMesh(
+        geometry,
+        new ShaderMaterial({
+          defines: { STYLE: style, SETTLE_LENGTH: tuning.worldLook.settleLength.toFixed(1) },
+          vertexShader: shaders.BLOCK_VERTEX,
+          fragmentShader: shaders.BLOCK_FRAGMENT,
+          uniforms: {
+            ...fog,
+            uFront: c(palette.blockFront),
+            uSide: c(palette.blockSide),
+            uTopColor: c(palette.blockTop),
+            uLine: c(palette.blockLine),
+            uLight: c(palette.blockLight),
+            uTime: this.time,
+            uSettle: this.settle,
+          },
+        }),
+        MAX_BLOCKS,
+      );
+      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      this.blocks.push(mesh);
+      this.info.push(info);
+      this.world.add(mesh);
+    });
     this.gates = new InstancedMesh(
       createGateGeometry(),
       new ShaderMaterial({
         vertexShader: shaders.GATE_VERTEX,
         fragmentShader: shaders.GATE_FRAGMENT,
-        uniforms: { uColor: c(palette.reward), uView: fog.uView },
+        uniforms: { uColor: blended('reward'), uView: fog.uView },
         transparent: true,
         depthWrite: false,
         side: DoubleSide,
@@ -120,17 +142,16 @@ export class GameRenderer {
     this.gates.instanceMatrix.setUsage(DynamicDrawUsage);
     this.gates.frustumCulled = false;
     this.gates.renderOrder = 2;
-    this.world.add(this.blocks, this.gates);
+    this.world.add(this.gates);
 
-    this.forks = new ForkGates(palette, laneLabel, fog.uView, new Color(palette.blockSide), new Color(palette.reward));
-    // Signs use the embedded font, so wait for it before drawing them.
-    const { safe, risks } = tuning.sim.fork;
-    void document.fonts.load("800 128px 'Sora Variable'", '%x0123456789güvenli').finally(() => this.forks.prepare([safe, ...risks]));
+    this.forks = new ForkGates(laneLabel, fog.uView, new Color(SIGNS.risky), blended('reward').value);
+    this.relabel();
+    this.noise = new NoiseCloud(blended('sun').value, this.time);
 
     this.token = new ShaderMaterial({
       vertexShader: shaders.TOKEN_VERTEX,
       fragmentShader: shaders.TOKEN_FRAGMENT,
-      uniforms: { uColor: c(palette.token), uHalo: c(palette.blockFront), uPulse: { value: 0 } },
+      uniforms: { uColor: c(0), uHalo: c(0), uPulse: { value: 0 }, uTime: this.time, uShape: { value: 0 } },
       transparent: true,
       depthTest: false,
       depthWrite: false,
@@ -141,8 +162,17 @@ export class GameRenderer {
     this.camera.add(this.tokenMesh);
     this.camera.rotation.order = 'YXZ';
 
-    this.scene.add(sky, ground, this.world, this.ribbon.mesh, this.forks.group, this.camera);
+    this.scene.add(sky, ground, this.world, this.ribbon.mesh, this.forks.group, this.noise.mesh, this.camera);
     this.resize();
+    // Without this the first block of a new layer would stutter while its shader is built.
+    void this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+  }
+
+  /** Draws the signs again: once the embedded font is ready, or after a change of language. */
+  relabel(): void {
+    const { safe, risks } = tuning.sim.fork;
+    void document.fonts.load("800 128px 'Sora Variable'", '%x0123456789güvenlisafe')
+      .finally(() => this.forks.prepare([safe, ...risks]));
   }
 
   resize(): void {
@@ -171,6 +201,7 @@ export class GameRenderer {
     const offset = this.ground.uniforms.uOffset!.value as { x: number; y: number };
     offset.x = x % GROUND_PERIOD;
     offset.y = z % GROUND_PERIOD;
+    this.dress(sim, z, view);
     this.ribbon.update(sim, x, z);
     this.forks.update(sim, x, z);
     this.time.value = (this.time.value + view.dt) % 1000;
@@ -196,11 +227,37 @@ export class GameRenderer {
     }
     // Constant size on screen whatever the field of view does.
     this.tokenMesh.scale.setScalar(TOKEN_SIZE * TOKEN_DISTANCE * 2 * Math.tan((this.camera.fov * RAD) / 2));
-    this.tokenMesh.visible = crash === 0;
+    // Blinks while blocks can be passed after a forgiven crash.
+    this.tokenMesh.visible = crash === 0 && (sim.ghost <= 0 || Math.floor(sim.ghost * 10) % 2 === 0);
     this.pulse = Math.max(0, this.pulse - view.dt * 3);
     this.token.uniforms.uPulse!.value = this.pulse;
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Colours of the current layer and the looks of events. */
+  private dress(sim: Simulation, z: number, view: FrameView): void {
+    const { blend, lostView, lostSeconds, settleSeconds } = tuning.worldLook;
+    const { t, events } = sim;
+    const here = layerAt(t, z);
+    const next = (here + 1) % LAYERS.length;
+    const border = t.layers.first + layersPassed(t, z) * t.layers.length;
+    const k = Math.min(1, Math.max(0, 1 - (border - z) / blend));
+    this.colors.forEach((color, i) => color.lerpColors(PALETTES[here]![i]!, PALETTES[next]![i]!, k));
+    this.mix.value.set(0, 0, 0, 0).setComponent(here, 1 - k).setComponent(next, k);
+
+    const full = t.blocks.viewDistance;
+    const short = Math.min(full, Math.max(full * lostView, sim.speed * lostSeconds));
+    this.viewRange.value = full + (short - full) * events.strengthAt('contextLoss', z);
+    this.settle.value = sim.speed * settleSeconds;
+    this.noise.update(events.strengthAt('noise', z), z);
+
+    if (view.look !== this.shownLook) {
+      this.shownLook = view.look;
+      (this.token.uniforms.uColor!.value as Color).set(view.look.color);
+      (this.token.uniforms.uHalo!.value as Color).set(view.look.halo);
+      this.token.uniforms.uShape!.value = view.look.shape;
+    }
   }
 
   /** Uploads instances only when rows were added or the origin moved. */
@@ -213,14 +270,16 @@ export class GameRenderer {
     this.revision = b.revision;
     this.originX = ox;
     this.originZ = oz;
-    const m = this.blocks.instanceMatrix.array as Float32Array;
-    const tint = this.tint.array as Float32Array;
-    const fake = this.fake.array as Float32Array;
     const gate = this.gates.instanceMatrix.array as Float32Array;
-    let n = 0;
     let gates = 0;
+    for (const mesh of this.blocks) mesh.count = 0;
     for (let i = 0; i < MAX_BLOCKS; i++) {
       if (!b.active[i]) continue;
+      const style = layerAt(sim.t, (b.z0[i]! + b.z1[i]!) / 2);
+      const mesh = this.blocks[style]!;
+      const m = mesh.instanceMatrix.array as Float32Array;
+      const info = this.info[style]!.array as Float32Array;
+      const n = mesh.count++;
       const o = n * 16;
       // Scale + translation only; world forward (+z) is the camera's -z.
       m[o] = b.x1[i]! - b.x0[i]!;
@@ -229,9 +288,9 @@ export class GameRenderer {
       m[o + 12] = (b.x0[i]! + b.x1[i]!) / 2 - ox;
       m[o + 14] = oz - (b.z0[i]! + b.z1[i]!) / 2;
       m[o + 15] = 1;
-      tint[n] = b.tint[i]!;
-      fake[n] = b.fake[i]!;
-      n++;
+      info[n * 3] = b.tint[i]!;
+      info[n * 3 + 1] = b.fake[i]!;
+      info[n * 3 + 2] = b.drift[i]!;
       if (b.gate[i] && gates < MAX_GATES) {
         const right = i % SLOTS === SLOTS - 1 ? i - SLOTS + 1 : i + 1;
         const g = gates++ * 16;
@@ -245,9 +304,13 @@ export class GameRenderer {
     }
     this.gates.count = gates;
     this.gates.instanceMatrix.needsUpdate = true;
-    this.blocks.count = n;
-    this.blocks.instanceMatrix.needsUpdate = true;
-    this.tint.needsUpdate = true;
-    this.fake.needsUpdate = true;
+    this.blocks.forEach((mesh, style) => {
+      if (mesh.count === 0) return;
+      for (const [attribute, size] of [[mesh.instanceMatrix, 16], [this.info[style]!, 3]] as const) {
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, mesh.count * size);
+        attribute.needsUpdate = true;
+      }
+    });
   }
 }

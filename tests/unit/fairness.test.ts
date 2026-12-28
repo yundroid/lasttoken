@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { HabitSnapshot } from '../../src/adapt/habits';
 import { tuning } from '../../src/config/tuning';
 import { autopilotSteer } from '../../src/core/autopilot';
-import { maxLateralSpeed, speedAt } from '../../src/core/pacing';
+import { maxLateralSpeed } from '../../src/core/pacing';
 import { Simulation } from '../../src/core/simulation';
 import { MAX_BLOCKS } from '../../src/world/blockField';
 
@@ -51,7 +51,7 @@ describe('fairness under the strongest reaction of the network', () => {
       pin(sim, 1);
       sim.step(autopilotSteer(sim));
       const x = sim.paths.center(0, sim.z);
-      const limit = 0.6 * maxLateralSpeed(t, speedAt(t, sim.z));
+      const limit = 0.6 * maxLateralSpeed(t, sim.speed);
       expect(Math.abs(x - prev) / sim.dt).toBeLessThanOrEqual(limit + 0.05);
       prev = x;
       if (Math.floor(sim.z / 150) === Math.floor(sim.prevZ / 150)) continue;

@@ -1,5 +1,6 @@
 import type { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
+import type { WorldEvents } from './events';
 import type { Forks } from './forks';
 import { difficultyAt, lerp, maxLateralSpeed, speedAt } from '../core/pacing';
 import { hash01 } from '../core/rng';
@@ -27,7 +28,13 @@ export class SafePaths {
   extentLo = 0;
   extentHi = 0;
 
-  constructor(private t: SimTuning, private seed: number, private readonly pressure: Pressure, readonly forks: Forks) {
+  constructor(
+    private t: SimTuning,
+    private seed: number,
+    private readonly pressure: Pressure,
+    readonly forks: Forks,
+    readonly events: WorldEvents,
+  ) {
     this.reset(t, seed);
   }
 
@@ -58,7 +65,7 @@ export class SafePaths {
 
   /** Largest |dx/dz| a path may have at z. */
   slopeLimit(z: number): number {
-    const v = speedAt(this.t, z);
+    const v = speedAt(this.t, z) * this.events.speedFactor(z);
     return (this.t.path.maxLateralShare * maxLateralSpeed(this.t, v)) / v;
   }
 
@@ -109,8 +116,8 @@ export class SafePaths {
     const z1 = z0 + time * speedAt(this.t, z0);
     let x1 = x0;
     if (hash01(this.seed, SALT_HOLD, band, i) >= path.holdChance) {
-      // Slope limit shrinks with distance, so the segment's end is the strict bound.
-      const reach = (this.slopeLimit(z1) * (z1 - z0)) / SMOOTHSTEP_PEAK;
+      // The limit shrinks with speed. A segment is shorter than any event, so one of its ends is strictest.
+      const reach = (Math.min(this.slopeLimit(z0), this.slopeLimit(z1)) * (z1 - z0)) / SMOOTHSTEP_PEAK;
       const amount = reach * lerp(0.35, 1, hash01(this.seed, SALT_REACH, band, i));
       // The path leans away from the side the player keeps dodging to.
       const leftShare = 0.5 + this.pressure.sideAt(z0) * this.t.adapt.pathShift;

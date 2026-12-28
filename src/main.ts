@@ -10,9 +10,12 @@ async function boot(): Promise<void> {
   const seedText = params.get('seed');
   const seed = seedText !== null && Number.isFinite(Number(seedText)) ? Number(seedText) >>> 0 : null;
 
+  const layerText = isDebug ? params.get('layer') : null; // 1 to 4
+  const layer = layerText !== null && /^[1-4]$/.test(layerText) ? Number(layerText) - 1 : null;
+
   const debug = isDebug ? new (await import('./ui/debugPanel')).DebugPanel(root) : null;
   try {
-    const game = new Game(canvas, root, seed, debug);
+    const game = new Game(canvas, root, seed, debug, layer);
     if (isDebug) Object.assign(window, { __game: game });
   } catch (error) {
     console.error(error);

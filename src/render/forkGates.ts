@@ -2,7 +2,7 @@ import {
   CanvasTexture, DoubleSide, Group, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial, SRGBColorSpace,
   type Color,
 } from 'three';
-import type { LayerPalette } from '../config/layers';
+import { SIGNS } from '../config/layers';
 import type { Simulation } from '../core/simulation';
 import type { Lane } from '../world/forks';
 import { GATE_VERTEX, LANE_FRAGMENT } from './shaders';
@@ -22,7 +22,7 @@ export class ForkGates {
   private readonly borders: Mesh[] = [];
   private readonly textures = new Map<Lane, CanvasTexture>();
 
-  constructor(private readonly palette: LayerPalette, private readonly label: (lane: Lane) => [string, string], view: { value: number }, tint: Color, line: Color) {
+  constructor(private readonly label: (lane: Lane) => [string, string], view: { value: number }, tint: Color, line: Color) {
     const laneShape = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     const lane = (color: Color, alpha: number) => new ShaderMaterial({
       vertexShader: GATE_VERTEX.replace('instanceMatrix *', ''),
@@ -54,8 +54,10 @@ export class ForkGates {
     }
   }
 
-  /** Draws every sign once, before the first run needs it. */
+  /** Draws every sign once, before the first run needs it, and again for another language. */
   prepare(lanes: Lane[]): void {
+    for (const texture of this.textures.values()) texture.dispose();
+    this.textures.clear();
     for (const lane of lanes) this.textures.set(lane, this.draw(lane));
   }
 
@@ -111,17 +113,17 @@ export class ForkGates {
     canvas.height = 256;
     const c = canvas.getContext('2d')!;
     const risky = lane.factor > 1;
-    c.fillStyle = css(risky ? this.palette.blockSide : this.palette.ground);
+    c.fillStyle = css(risky ? SIGNS.risky : SIGNS.safe);
     c.beginPath();
     c.roundRect(4, 4, 760, 248, 36);
     c.fill();
-    c.strokeStyle = css(this.palette.token);
+    c.strokeStyle = css(SIGNS.text);
     c.lineWidth = 8;
     // Risk is also told by shape: a dashed frame, not only by colour.
     if (risky) c.setLineDash([44, 26]);
     c.stroke();
     const [safety, factor] = this.label(lane);
-    c.fillStyle = css(this.palette.token);
+    c.fillStyle = css(SIGNS.text);
     c.textBaseline = 'middle';
     c.font = "700 74px 'Sora Variable', sans-serif";
     c.textAlign = 'left';

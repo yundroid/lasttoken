@@ -1,5 +1,9 @@
 import { NO_HABITS, type HabitSnapshot } from '../adapt/habits';
 import { STORAGE_KEY } from '../config/app';
+import { LAYER_IDS } from '../config/layers';
+import { LOOKS, PERKS } from '../config/shop';
+import { newProgress, type Progress } from '../core/shop';
+import { LOCALES, type Locale } from '../i18n/strings';
 
 export type Control = 'tilt' | 'touch';
 
@@ -10,6 +14,8 @@ export interface Settings {
   reduceMotion: boolean;
   sound: boolean;
   haptics: boolean;
+  /** null = follow the device. */
+  language: Locale | null;
 }
 
 export interface SaveData {
@@ -20,6 +26,10 @@ export interface SaveData {
   /** What the network remembers. Stays on the device. Added in stage 2, so it may be missing. */
   habits: HabitSnapshot;
   tutorialDone: boolean;
+  progress: Progress;
+  /** Index of the farthest layer reached and of the one runs start in. */
+  reachedLayer: number;
+  startLayer: number;
 }
 
 export const SENSITIVITY = { min: 0.5, max: 2, step: 0.1 };
@@ -29,7 +39,10 @@ export function defaultSave(reduceMotion = false): SaveData {
     version: 1,
     bestScore: 0,
     bestDistance: 0,
-    settings: { control: 'tilt', sensitivity: 1, invert: false, reduceMotion, sound: true, haptics: true },
+    settings: { control: 'tilt', sensitivity: 1, invert: false, reduceMotion, sound: true, haptics: true, language: null },
+    progress: newProgress(),
+    reachedLayer: 0,
+    startLayer: 0,
     tutorialDone: false,
     habits: { ...NO_HABITS },
   };
@@ -57,6 +70,10 @@ export function parseSave(raw: string | null, reduceMotion = false): SaveData {
     const value = s[key];
     if (typeof value === 'boolean') save.settings[key] = value;
   }
+  save.settings.language = LOCALES.find((l) => l === s.language) ?? null;
+  save.reachedLayer = Math.min(LAYER_IDS.length - 1, Math.floor(positive(data.reachedLayer)));
+  save.startLayer = Math.min(save.reachedLayer, Math.floor(positive(data.startLayer)));
+  readProgress(save.progress, data.progress);
   save.tutorialDone = data.tutorialDone === true;
   const h = isRecord(data.habits) ? data.habits : {};
   for (const key of ['right', 'wide', 'early', 'hard'] as const) {
@@ -65,6 +82,16 @@ export function parseSave(raw: string | null, reduceMotion = false): SaveData {
   }
   save.habits.samples = Math.floor(positive(h.samples));
   return save;
+}
+
+function readProgress(progress: Progress, data: unknown): void {
+  if (!isRecord(data)) return;
+  progress.points = Math.floor(positive(data.points));
+  const owned: unknown[] = Array.isArray(data.looks) ? data.looks : [];
+  progress.looks = LOOKS.filter((look) => look.price === 0 || owned.includes(look.id)).map((look) => look.id);
+  progress.look = progress.looks.find((id) => id === data.look) ?? 'dot';
+  const perks = isRecord(data.perks) ? data.perks : {};
+  for (const { id, prices } of PERKS) progress.perks[id] = Math.min(prices.length, Math.floor(positive(perks[id])));
 }
 
 export function loadSave(reduceMotion: boolean): SaveData {
