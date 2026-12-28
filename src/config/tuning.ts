@@ -53,7 +53,27 @@ export interface SimTuning {
     comboMax: number;
     /** Points for passing a marked narrow gap. */
     narrowGap: number;
+    hallucination: number;
   };
+  /** Fake blocks. From `certainFrom` to `certainTo` every block is fake (tutorial). */
+  hallucination: { from: number; chance: number; certainFrom: number; certainTo: number };
+  /** Prediction gates. Times are in seconds at the local speed. */
+  fork: {
+    first: number;
+    pause: number;
+    duration: number;
+    /** Free stretch before a gate, long enough to change lanes. */
+    runUp: number;
+    clearAfter: number;
+    safe: { safety: number; factor: number };
+    risks: { safety: number; factor: number }[];
+    /** Factors for a lane that would be 0% / 100% safe; real lanes lie in between. */
+    densityRisky: number;
+    densitySafe: number;
+    widthRisky: number;
+    widthSafe: number;
+  };
+  focus: { perNearMiss: number; duration: number; timeScale: number; easeIn: number; easeOut: number };
   /** The learning network. Rule: density changes by at most 35%, never in the first 15 s. */
   adapt: {
     /** 0 switches every reaction off, 1 = full effect. */
@@ -124,11 +144,26 @@ export const tuning = {
       densityHard: 0.72,
       wideChance: 0.16,
     },
-    score: { perMetre: 1, nearMiss: 25, nearMissDistance: 0.6, comboWindow: 2, comboMax: 8, narrowGap: 60 },
+    score: { perMetre: 1, nearMiss: 25, nearMissDistance: 0.6, comboWindow: 2, comboMax: 8, narrowGap: 60, hallucination: 150 },
+    hallucination: { from: 350, chance: 0.07, certainFrom: -1, certainTo: -1 },
+    fork: {
+      first: 700,
+      pause: 20,
+      duration: 7,
+      runUp: 1.9,
+      clearAfter: 8,
+      safe: { safety: 0.8, factor: 1 },
+      risks: [{ safety: 0.2, factor: 5 }, { safety: 0.4, factor: 3 }],
+      densityRisky: 1.6,
+      densitySafe: 0.4,
+      widthRisky: 0.65,
+      widthSafe: 1.3,
+    },
+    focus: { perNearMiss: 0.2, duration: 2.5, timeScale: 0.45, easeIn: 0.2, easeOut: 0.35 },
     adapt: {
       strength: 1,
       warmup: 15,
-      learnRate: 0.15,
+      learnRate: 0.2,
       confidentAfter: 6,
       carrySamples: 4,
       deadBand: 0.2,
@@ -166,6 +201,20 @@ export const tuning = {
     recline: 0.5,
     /** Gravity share needed before the landscape side is (re)decided. */
     sideThreshold: 0.35,
+  },
+  /** Lengths of the lesson's parts in seconds: 20 in total. */
+  tutorial: { steer: 6, dodge: 5, fake: 4.5, focus: 4.5, hold: 0.3, speed: 20, density: 0.3, hitPause: 1.5 },
+  doubleTap: { time: 0.3, distance: 70 },
+  haptics: { nearMiss: 18, reward: 30, focus: 40, crash: 120 },
+  audio: {
+    music: 0.5,
+    effects: 0.8,
+    /** Share of the speed range at which each music layer starts to fade in. */
+    layers: { pad: -1, bass: -0.05, ticks: 0.1, arp: 0.25, kick: 0.42 },
+    layerFade: 0.12,
+    focusRate: 0.75,
+    focusFilter: 900,
+    openFilter: 16000,
   },
   digital: { attack: 0.09, release: 0.06 },
 

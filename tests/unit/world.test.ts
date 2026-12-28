@@ -59,7 +59,8 @@ describe('fair generation', () => {
     const sim = new Simulation(t, 1);
     let prev = Infinity;
     for (let z = 0; z < 50_000; z += 100) {
-      const w = sim.paths.halfWidth(z);
+      const w = sim.paths.normalHalfWidth(z);
+      for (const band of [0, 1]) expect(sim.paths.halfWidth(band, z)).toBeGreaterThanOrEqual(t.path.halfWidthHard);
       expect(w).toBeLessThanOrEqual(prev);
       expect(w).toBeGreaterThanOrEqual(t.path.halfWidthHard);
       prev = w;
@@ -81,8 +82,9 @@ describe('fair generation', () => {
         for (let k = 0; k <= 4; k++) {
           const at = b.z0[i]! + ((b.z1[i]! - b.z0[i]!) * k) / 4;
           for (const edge of [b.x0[i]!, b.x1[i]!]) {
-            const c = sim.paths.center(sim.paths.bandAt(edge), at);
-            const half = sim.paths.halfWidth(at);
+            const band = sim.paths.bandAt(edge);
+            const c = sim.paths.center(band, at);
+            const half = sim.paths.halfWidth(band, at);
             expect(Math.abs(edge - c)).toBeGreaterThanOrEqual(half - 1e-6);
           }
         }

@@ -23,19 +23,24 @@ describe('fairness under the strongest reaction of the network', () => {
     const crashes: string[] = [];
     const sim = new Simulation(t, 0);
     let gates = 0;
+    const lanes = new Map<number, number>();
     for (let n = 0; n < SEEDS; n++) {
       const seed = n * 7919 + 1;
       const right = n % 2;
       sim.reset(t, seed, extreme(right));
       while (sim.z < DISTANCE && !sim.crashed) {
         pin(sim, right);
+        const before = sim.lanesEntered;
         sim.step(autopilotSteer(sim));
+        if (sim.lanesEntered > before) lanes.set(sim.lane, (lanes.get(sim.lane) ?? 0) + 1);
       }
       gates += sim.blocks.gate.reduce((a, b) => a + b, 0);
       if (sim.crashed) crashes.push(`seed ${seed} at ${sim.z.toFixed(1)} m`);
     }
     expect(crashes).toEqual([]);
     expect(gates).toBeGreaterThan(SEEDS); // the narrow gaps really were there
+    // Safe and risky lanes behind prediction gates were all driven, many times.
+    for (const { factor } of [t.fork.safe, ...t.fork.risks]) expect(lanes.get(factor)).toBeGreaterThan(100);
   });
 
   it('keeps every block off the safe path and the path within 60% of the lateral speed', () => {
@@ -57,7 +62,7 @@ describe('fairness under the strongest reaction of the network', () => {
         for (const at of [b.z0[i]!, b.z1[i]!]) {
           for (const edge of [b.x0[i]!, b.x1[i]!]) {
             const c = sim.paths.center(sim.paths.bandAt(edge), at);
-            expect(Math.abs(edge - c)).toBeGreaterThanOrEqual(sim.paths.halfWidth(at) - 1e-6);
+            expect(Math.abs(edge - c)).toBeGreaterThanOrEqual(sim.paths.halfWidth(sim.paths.bandAt(edge), at) - 1e-6);
           }
         }
       }

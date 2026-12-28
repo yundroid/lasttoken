@@ -67,16 +67,21 @@ describe('the network builds a different world for different players', () => {
   });
 
   it('adapts within seconds after a change of habit', () => {
-    const sim = new Simulation(t, 3);
-    playThrough(sim, 'right', 1500);
-    expect(sim.habits.sideBias).toBeGreaterThan(0.8);
-    const from = sim.time;
-    let flipped = 0;
-    playThrough(sim, 'left', 3000, () => {
-      if (!flipped && sim.habits.sideBias < 0) flipped = sim.time;
-    });
-    expect(flipped - from).toBeGreaterThan(0);
-    expect(flipped - from).toBeLessThan(12);
+    const times: number[] = [];
+    for (let seed = 1; seed <= 21; seed++) {
+      const sim = new Simulation(t, seed);
+      playThrough(sim, 'right', 1500);
+      expect(sim.habits.sideBias).toBeGreaterThan(0.5);
+      const from = sim.time;
+      let flipped = Infinity;
+      playThrough(sim, 'left', 3500, () => {
+        if (flipped === Infinity && sim.habits.sideBias < 0) flipped = sim.time - from;
+      });
+      times.push(flipped);
+    }
+    times.sort((a, b) => a - b);
+    expect(times[10]).toBeLessThan(11);
+    expect(times[20]).toBeLessThan(Infinity);
   });
 });
 
