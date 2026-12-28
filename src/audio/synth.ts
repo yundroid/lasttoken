@@ -10,7 +10,7 @@ export const LOOP = BARS * 4 * BEAT;
 const TAIL = 1.4;
 
 export type LayerName = 'pad' | 'bass' | 'ticks' | 'arp' | 'kick';
-export type EffectName = 'nearMiss' | 'reward' | 'hallucination' | 'gate' | 'focusOn' | 'focusOff' | 'crash' | 'remark';
+export type EffectName = 'nearMiss' | 'reward' | 'hallucination' | 'gate' | 'focusOn' | 'focusOff' | 'crash' | 'remark' | 'event';
 
 interface Tone {
   type: OscillatorType;
@@ -177,6 +177,10 @@ const EFFECTS: Record<EffectName, { length: number; build: (ctx: BaseAudioContex
       hiss(ctx, { at: 0, length: 0.5, gain: 0.8, type: 'lowpass', from: 5000, to: 160 });
       tone(ctx, { type: 'sawtooth', from: 220, to: 36, at: 0, length: 0.9, gain: 0.4, filter: 900 });
     },
+  },
+  event: {
+    length: 0.9,
+    build: (ctx) => [57, 64, 57].forEach((n, i) => tone(ctx, { type: 'triangle', from: hz(n), at: i * 0.17, length: 0.32, gain: 0.32 })),
   },
   remark: {
     length: 0.4,

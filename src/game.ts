@@ -2,19 +2,22 @@ import { AudioEngine } from './audio/audioEngine';
 import type { EffectName } from './audio/synth';
 import { Haptics } from './audio/haptics';
 import { analyse } from './adapt/insight';
-import { DATA_CITY } from './config/layers';
-import { tuning } from './config/tuning';
+import { LAYER_IDS } from './config/layers';
+import { LOOKS, type Look } from './config/shop';
+import { tuning, type SimTuning } from './config/tuning';
 import { autopilotSteer } from './core/autopilot';
 import { FixedLoop } from './core/loop';
+import { layerAt } from './core/pacing';
+import { applyPerks, buyPerk, chooseLook } from './core/shop';
 import { Simulation } from './core/simulation';
 import { Tutorial, tutorialTuning } from './core/tutorial';
-import { analysisText, formatNumber, text } from './i18n/strings';
+import { analysisText, formatPercent, preferredLocale, setLocale, text, type Locale } from './i18n/strings';
 import { DigitalInput } from './input/digitalInput';
 import { browserTiltEnvironment, TiltInput } from './input/tiltInput';
 import { GameRenderer } from './render/gameRenderer';
 import { loadSave, writeSave } from './storage/storage';
 import type { DebugPanel } from './ui/debugPanel';
-import { Ui, type Screen } from './ui/ui';
+import { Ui, type RunResult, type Screen } from './ui/ui';
 
 /** Wires input, simulation, rendering and UI together. The only owner of the app state. */
 export class Game {
@@ -24,7 +27,7 @@ export class Game {
   private readonly tilt = new TiltInput(browserTiltEnvironment());
   private readonly digital = new DigitalInput();
   private readonly renderer: GameRenderer;
-  private readonly ui: Ui;
+  private ui: Ui;
   private readonly loop: FixedLoop;
   private readonly portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
   private readonly touchDevice = window.matchMedia('(pointer: coarse)').matches;
@@ -37,6 +40,9 @@ export class Game {
   private seenInsights = 0;
   private seenHallucinations = 0;
   private seenLanes = 0;
+  private seenLayers = 0;
+  private seenRescues = 0;
+  private wasAnnounced = false;
   private wasFocused = false;
   private tutorial: Tutorial | null = null;
   private lastTap = { time: -Infinity, x: 0, y: 0 };
@@ -50,21 +56,39 @@ export class Game {
   private askedPermission = false;
   private lastControl = this.save.settings.control;
   private starting = false;
+  private lastResult: Omit<RunResult, 'analysis'> | null = null;
   private wakeLock: WakeLockSentinel | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
-    root: HTMLElement,
+    private readonly root: HTMLElement,
     private readonly fixedSeed: number | null,
     private readonly debug: DebugPanel | null,
+    /** Developer option: start in this layer whatever the player has reached. */
+    private readonly fixedLayer: number | null,
   ) {
-    this.renderer = new GameRenderer(canvas, DATA_CITY, (lane) => [
-      `%${formatNumber(lane.safety * 100)} ${text('laneSafety')}`,
+    setLocale(this.locale);
+    this.renderer = new GameRenderer(canvas, (lane) => [
+      `${formatPercent(lane.safety)} ${text('laneSafety')}`,
       `x${lane.factor}`,
     ]);
-    this.sim = new Simulation(structuredClone(tuning.sim), this.nextSeed());
+    this.sim = new Simulation(this.runTuning(), this.nextSeed());
     this.loop = new FixedLoop(tuning.sim.stepHz, tuning.flow.maxFrame, () => this.sim.step(this.steer));
-    this.ui = new Ui(root, this.save.settings, {
+    this.ui = this.createUi();
+    this.applySettings();
+    this.tilt.listen(window);
+    this.digital.listen(window, canvas);
+    canvas.addEventListener('pointerdown', (e) => this.detectDoubleTap(e));
+    this.listen();
+    this.show('menu');
+    requestAnimationFrame((now) => {
+      this.lastFrame = now;
+      this.frame(now);
+    });
+  }
+
+  private createUi(): Ui {
+    return new Ui(this.root, this.save.settings, {
       start: () => {
         if (this.screen !== 'result' || this.restartUnlocked()) void this.start();
       },
@@ -77,17 +101,48 @@ export class Game {
         void this.start();
       },
       skipTutorial: () => this.endTutorial(),
-    });
+      setLanguage: (locale) => this.setLanguage(locale),
+      nextLayer: () => {
+        this.save.startLayer = (this.save.startLayer + 1) % (this.save.reachedLayer + 1);
+        this.applySettings();
+        this.sim.reset(this.runTuning(), this.nextSeed()); // shows the choice behind the menu
+      },
+      buyPerk: (id) => this.shopDone(buyPerk(this.save.progress, id)),
+      chooseLook: (id) => this.shopDone(chooseLook(this.save.progress, id)),
+    }, this.locale);
+  }
+
+  private shopDone(success: boolean): void {
+    if (!success) {
+      this.ui.showToast(text('tooExpensive'));
+      return;
+    }
+    this.feel('reward', null);
     this.applySettings();
-    this.tilt.listen(window);
-    this.digital.listen(window, canvas);
-    canvas.addEventListener('pointerdown', (e) => this.detectDoubleTap(e));
-    this.listen();
-    this.show('menu');
-    requestAnimationFrame((now) => {
-      this.lastFrame = now;
-      this.frame(now);
-    });
+  }
+
+  private get locale(): Locale {
+    return this.save.settings.language ?? preferredLocale(navigator.languages);
+  }
+
+  private setLanguage(locale: Locale): void {
+    this.save.settings.language = locale;
+    setLocale(locale);
+    this.ui.dispose();
+    this.ui = this.createUi();
+    this.renderer.relabel();
+    this.applySettings();
+    this.ui.show(this.screen);
+    if (this.lastResult) this.ui.setResult({ ...this.lastResult, analysis: this.analysis() });
+    this.showLesson();
+    this.ui.openSettings();
+  }
+
+  /** Tuning of a normal run with everything the player chose and bought. */
+  private runTuning(): SimTuning {
+    const t = applyPerks(structuredClone(tuning.sim), this.save.progress.perks);
+    t.layers.start = this.fixedLayer ?? this.save.startLayer;
+    return t;
   }
 
   private get usesTilt(): boolean {
@@ -118,6 +173,8 @@ export class Game {
     this.haptics.enabled = this.save.settings.haptics;
     writeSave(this.save);
     this.ui.setMenu(this.save.bestScore, this.controlHint());
+    this.ui.setShop(this.save.progress);
+    this.ui.setLayer(this.save.reachedLayer > 0 ? text(`layer_${LAYER_IDS[this.save.startLayer]!}`) : null);
   }
 
   private nextSeed(): number {
@@ -153,9 +210,11 @@ export class Game {
   }
 
   private newRun(): void {
-    const t = structuredClone(tuning.sim);
-    this.sim.reset(this.tutorial ? tutorialTuning(t) : t, this.nextSeed(), this.save.habits);
+    const t = this.tutorial ? tutorialTuning(tuning.sim) : this.runTuning();
+    this.sim.reset(t, this.nextSeed(), this.save.habits);
     this.seenNearMisses = this.seenNarrowGaps = this.seenInsights = this.seenHallucinations = this.seenLanes = 0;
+    this.seenLayers = this.seenRescues = 0;
+    this.wasAnnounced = false;
     this.wasFocused = false;
     this.autopilotUsed = false;
   }
@@ -238,6 +297,27 @@ export class Game {
       ui.showNote(sim.lane > 1 ? `${text('riskyLane')} x${sim.lane}` : text('safeLane'));
       this.feel('gate', null, sim.lane > 1 ? 1.26 : 1);
     }
+    if (sim.layersEntered > this.seenLayers) {
+      this.seenLayers = sim.layersEntered;
+      const layer = layerAt(sim.t, sim.z);
+      ui.showInsight(text(`layer_${LAYER_IDS[layer]!}`), true);
+      this.feel('gate', null, 0.8);
+      if (!this.autopilotUsed && layer > this.save.reachedLayer) {
+        this.save.reachedLayer = layer;
+        this.applySettings();
+      }
+    }
+    if (sim.announced && !this.wasAnnounced) {
+      ui.showInsight(`${text(`event_${sim.announced}`)}: ${text(`eventHint_${sim.announced}`)}`, true);
+      this.feel('event', null);
+    }
+    this.wasAnnounced = sim.announced !== null;
+    if (sim.rescued > this.seenRescues) {
+      this.seenRescues = sim.rescued;
+      ui.showInsight(text('rescued'), true);
+      this.renderer.flash();
+      this.feel('crash', 'crash', 1.5);
+    }
     if (sim.insights > this.seenInsights && sim.insight) {
       this.seenInsights = sim.insights;
       ui.showInsight(text(sim.insight));
@@ -285,18 +365,26 @@ export class Game {
     save.bestScore = Math.max(save.bestScore, sim.score);
     save.bestDistance = Math.max(save.bestDistance, sim.z);
     if (!this.autopilotUsed) save.habits = sim.habits.snapshot();
+    const earned = this.autopilotUsed ? 0 : Math.floor(sim.score);
+    save.progress.points += earned;
     writeSave(save);
-    this.ui.setResult({
+    this.ui.setShop(save.progress);
+    this.lastResult = {
       score: sim.score,
       distance: sim.z,
       nearMisses: sim.nearMisses,
       bestCombo: sim.bestCombo,
       bestScore: save.bestScore,
       isBest,
-      analysis: analysisText(analyse(sim.t, sim.habits)),
-    });
+      earned,
+    };
+    this.ui.setResult({ ...this.lastResult, analysis: this.analysis() });
     this.show('crash');
     this.feel('crash', 'crash');
+  }
+
+  private analysis(): string {
+    return analysisText(analyse(this.sim.t, this.sim.habits));
   }
 
   private readonly frame = (now: number): void => {
@@ -338,7 +426,9 @@ export class Game {
     this.ui.setHud(sim.score, sim.combo, sim.comboTime / sim.t.score.comboWindow);
     this.ui.setSpeed(sim.speed, sim.speed / sim.t.speed.max);
     this.ui.setPrediction(sim.networkActive ? sim.habits.predictability : null, sim.novelty);
-    this.ui.setLane(sim.lane);
+    // Events and lanes never overlap, so one place on the screen serves both.
+    if (sim.event) this.ui.setStatus(sim.event === 'overheat' ? sim.t.events.overheatScore : 0, text(`event_${sim.event}`));
+    else this.ui.setStatus(sim.lane, sim.lane > 1 ? text('riskyLane') : '');
     this.ui.setGateAhead(sim.forks.startNear(sim.z) > sim.z);
     const { duration, easeIn, easeOut } = sim.t.focus;
     this.ui.setFocus(sim.energy, sim.focusLeft / duration, text(this.touchDevice ? 'focusReadyTouch' : 'focusReadyKeys'));
@@ -356,8 +446,13 @@ export class Game {
       steer: active || this.screen === 'countdown' ? this.steer : 0,
       crash,
       reduceMotion: this.save.settings.reduceMotion,
+      look: this.look,
     });
   };
+
+  private get look(): Look {
+    return LOOKS.find((look) => look.id === this.save.progress.look)!;
+  }
 
   private readSteer(dt: number): number {
     if (this.usesTilt) {
@@ -415,7 +510,7 @@ export class Game {
       if (this.canSkipCrash()) void this.start();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.repeat || this.ui.settingsOpen) return;
+      if (e.repeat || this.ui.panelOpen) return;
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (this.screen === 'paused') void this.resume();
         else this.pause();

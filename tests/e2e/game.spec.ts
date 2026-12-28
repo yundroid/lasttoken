@@ -250,12 +250,81 @@ test('every sound is audible, does not clip and music loops without a seam', asy
       return { name, peak, seam: loop ? Math.abs(d[0]! - d[d.length - 1]!) : 0 };
     });
   });
-  expect(stats).toHaveLength(13);
+  expect(stats).toHaveLength(14);
   for (const { name, peak, seam } of stats) {
     expect(peak, name).toBeGreaterThan(0.05);
     expect(peak, name).toBeLessThanOrEqual(1);
     expect(seam, name).toBeLessThan(0.05);
   }
+});
+
+/** Puts a save in place before the game loads. */
+const withSave = (page: Page, save: object) => page.addInitScript((data) => {
+  if (!sessionStorage.getItem('seeded')) localStorage.setItem('last-token', data);
+  sessionStorage.setItem('seeded', '1');
+}, JSON.stringify({ version: 1, tutorialDone: true, ...save }));
+const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('last-token')!));
+
+test('workshop: runs earn points, features and looks can be bought and take effect', async ({ page }) => {
+  await withSave(page, { progress: { points: 1700, looks: ['dot'], look: 'dot', perks: {} } });
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Atölye' }).click();
+  await expect(page.locator('.balance')).toHaveText('1.700 puan');
+  await page.getByRole('button', { name: 'Hazır zihin: 1.000 puan' }).click();
+  await expect(page.locator('.balance')).toHaveText('700 puan');
+  await page.getByRole('button', { name: /^Halka/ }).click();
+  await expect(page.locator('.toast.show')).toContainText('yetmiyor');
+  expect((await saved(page)).progress).toMatchObject({ points: 700, look: 'dot', perks: { readyMind: 1 } });
+
+  await page.locator('.shop-head').getByRole('button', { name: 'Tamam' }).click();
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await screenIs(page, 'run');
+  expect(await page.evaluate(() => window.__game.sim.energy)).toBeGreaterThanOrEqual(0.4);
+  await crash(page);
+  await screenIs(page, 'result');
+  const score = Math.floor(await page.evaluate(() => window.__game.sim.score));
+  expect((await saved(page)).progress.points).toBe(700 + score);
+  await page.reload();
+  await page.getByRole('button', { name: 'Atölye' }).click();
+  await expect(page.locator('.balance')).toHaveText(`${(700 + score).toLocaleString('tr')} puan`);
+});
+
+test('language can be switched and is remembered', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Ayarlar' }).click();
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await page.locator('.settings').getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: 'Start' })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Start' }).click();
+  await screenIs(page, 'run');
+  await expect(page.locator('.speed')).toContainText('tokens/s');
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
+});
+
+test('layers: every one renders, reaching one unlocks it as a start', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await expect(page.getByRole('button', { name: /^Katman/ })).toBeHidden();
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await screenIs(page, 'run');
+  for (const [z, name] of [[902, 'Bağlantı Ormanı'], [2502, 'Bellek Arşivi'], [4102, 'Rüya Katmanı']] as const) {
+    await page.evaluate((to) => {
+      const { sim } = window.__game;
+      while (sim.z < to) {
+        sim.step(0);
+        sim.crashed = false;
+      }
+    }, z);
+    await expect(page.locator('.insight.show')).toHaveText(name);
+  }
+  expect((await saved(page)).reachedLayer).toBe(3);
+  await page.reload();
+  const choice = page.getByRole('button', { name: /^Katman/ });
+  await expect(choice).toHaveText('Katman: Veri Şehri');
+  await choice.click();
+  await expect(choice).toHaveText('Katman: Bağlantı Ormanı');
+  expect((await saved(page)).startLayer).toBe(1);
 });
 
 test.describe('phone', () => {
