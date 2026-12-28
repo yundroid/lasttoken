@@ -12,8 +12,19 @@ export class AudioEngine {
   private effects: GainNode | null = null;
   private readonly layers = new Map<LayerName, { gain: GainNode; source: AudioBufferSourceNode }>();
   private readonly buffers = new Map<EffectName, AudioBuffer>();
+  private readonly loops = new Map<LayerName, AudioBuffer>();
+  private ready: Promise<void> | null = null;
   private enabled = true;
   private awake = true;
+
+  /** Renders all sounds ahead of time, in the menu. This needs no tap. */
+  private prepare(): Promise<void> {
+    this.ready ??= (async () => {
+      for (const name of EFFECT_NAMES) this.buffers.set(name, await renderEffect(name));
+      for (const name of LAYER_NAMES) this.loops.set(name, await renderLayer(name));
+    })();
+    return this.ready;
+  }
 
   /** Must first be called from a tap: browsers keep audio locked until then. */
   unlock(): void {
@@ -22,8 +33,10 @@ export class AudioEngine {
       const Context = window.AudioContext as typeof AudioContext | undefined;
       if (!Context) return;
       try {
-        this.ctx = new Context({ latencyHint: 'interactive' });
-        void this.build(this.ctx).catch(() => undefined); // the game is playable without sound
+        const ctx = new Context({ latencyHint: 'interactive' });
+        this.ctx = ctx;
+        this.connect(ctx);
+        void this.prepare().then(() => this.startMusic(ctx)).catch(() => undefined); // playable without sound
       } catch {
         return;
       }
@@ -33,8 +46,9 @@ export class AudioEngine {
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    if (on) this.unlock();
-    else this.sync();
+    if (on) void this.prepare().catch(() => undefined);
+    // The first context is only made on a tap, see unlock().
+    if (this.ctx) this.sync();
   }
 
   /** False while the app is in the background. */
@@ -49,7 +63,7 @@ export class AudioEngine {
     void change.catch(() => undefined);
   }
 
-  private async build(ctx: AudioContext): Promise<void> {
+  private connect(ctx: AudioContext): void {
     const { audio } = tuning;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -65,21 +79,22 @@ export class AudioEngine {
     this.filter = filter;
     this.music = music;
     this.effects = effects;
+  }
 
-    // Effects first: they are short and matter most in the first seconds.
-    await Promise.all(EFFECT_NAMES.map(async (name) => this.buffers.set(name, await renderEffect(name))));
-    const loops = await Promise.all(LAYER_NAMES.map((name) => renderLayer(ctx, name)));
+  private startMusic(ctx: AudioContext): void {
+    const { filter } = this;
+    if (!filter) return;
     const at = ctx.currentTime + 0.1;
-    LAYER_NAMES.forEach((name, i) => {
+    for (const name of LAYER_NAMES) {
       const source = ctx.createBufferSource();
-      source.buffer = loops[i]!;
+      source.buffer = this.loops.get(name)!;
       source.loop = true;
       const gain = ctx.createGain();
       gain.gain.value = 0;
       source.connect(gain).connect(filter);
       source.start(at);
       this.layers.set(name, { gain, source });
-    });
+    }
   }
 
   /** `pace` 0..1 = share of the speed range, `level` 0..1 = music volume for this screen. */

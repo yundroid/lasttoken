@@ -23,7 +23,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - `src/adapt/`: the learning network. `DodgeObserver` finds decisions, `Habits` averages them, `Pressure` freezes the reaction per 16 m stretch before it is built, `insight.ts` picks remarks and the result sentence
 - `src/world/forks.ts`: prediction gates. Every lateral band becomes a lane, alternately safe and risky; the lane under the player decides the factor
 - `src/core/tutorial.ts`: the 20-second lesson, a normal simulation with gentle tuning in which hits are forgiven
-- `src/audio/`: all sounds are synthesised at the first tap (`synth.ts`), no audio files; music layers fade in with speed
+- `src/audio/`: all sounds are synthesised in the menu, in small pieces (`synth.ts`), no audio files; music layers fade in with speed
 - `src/input/`: `tiltMath` (pure) + `TiltInput` (all platform differences) + `DigitalInput`
 - `src/render/`: Three.js only here. Reads the simulation, never writes to it
 - `src/ui/`, `src/i18n/`, `src/storage/`: DOM, texts, versioned save

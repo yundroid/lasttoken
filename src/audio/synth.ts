@@ -6,6 +6,8 @@ const BEAT = 60 / BPM;
 const BARS = 8;
 /** Length of one music loop in seconds. */
 export const LOOP = BARS * 4 * BEAT;
+/** Longest time a note rings on after its section. */
+const TAIL = 1.4;
 
 export type LayerName = 'pad' | 'bass' | 'ticks' | 'arp' | 'kick';
 export type EffectName = 'nearMiss' | 'reward' | 'hallucination' | 'gate' | 'focusOn' | 'focusOff' | 'crash' | 'remark';
@@ -98,45 +100,44 @@ const CHORDS = [
 ];
 const ARP = [0, 2, 1, 3, 2, 1, 3, 0];
 
-const LAYERS: Record<LayerName, (ctx: BaseAudioContext, start: number) => void> = {
-  pad(ctx, start) {
-    CHORDS.forEach(({ notes }, i) => {
-      for (const n of notes) {
-        const base = { at: start + i * 8 * BEAT, attack: 1.4, length: 8 * BEAT + 1.2, filter: 900 };
-        tone(ctx, { ...base, type: 'sawtooth', from: hz(n - 12), gain: 0.05, detune: -6 });
-        tone(ctx, { ...base, type: 'triangle', from: hz(n - 12), gain: 0.08, detune: 5 });
-      }
-    });
+/** Each layer writes one section (two bars) of the loop, starting at time 0. */
+const LAYERS: Record<LayerName, (ctx: BaseAudioContext, section: number) => void> = {
+  pad(ctx, section) {
+    for (const n of CHORDS[section]!.notes) {
+      const base = { at: 0, attack: 1.4, length: 8 * BEAT + 1.2, filter: 900 };
+      tone(ctx, { ...base, type: 'sawtooth', from: hz(n - 12), gain: 0.05, detune: -6 });
+      tone(ctx, { ...base, type: 'triangle', from: hz(n - 12), gain: 0.08, detune: 5 });
+    }
   },
-  bass(ctx, start) {
-    for (let i = 0; i < BARS * 8; i++) {
-      const { root } = CHORDS[Math.floor(i / 16)]!;
+  bass(ctx, section) {
+    const { root } = CHORDS[section]!;
+    for (let i = 0; i < 16; i++) {
       const octave = i % 8 === 6 ? 12 : 0;
       const gain = i % 4 === 0 ? 0.34 : 0.2;
-      const at = start + i * BEAT / 2;
+      const at = i * BEAT / 2;
       tone(ctx, { type: 'triangle', from: hz(root + octave), at, length: 0.26, gain });
       // The octave above keeps the line audible on phone speakers.
       tone(ctx, { type: 'square', from: hz(root + 12 + octave), at, length: 0.16, gain: gain * 0.16, filter: 700 });
     }
   },
-  ticks(ctx, start) {
-    for (let i = 0; i < BARS * 16; i++) {
+  ticks(ctx) {
+    for (let i = 0; i < 32; i++) {
       const gain = i % 4 === 2 ? 0.16 : i % 2 === 0 ? 0.05 : 0.08;
-      hiss(ctx, { at: start + i * BEAT / 4, length: i % 4 === 2 ? 0.08 : 0.035, gain, type: 'highpass', from: 7000 });
+      hiss(ctx, { at: i * BEAT / 4, length: i % 4 === 2 ? 0.08 : 0.035, gain, type: 'highpass', from: 7000 });
     }
   },
-  arp(ctx, start) {
-    for (let i = 0; i < BARS * 16; i++) {
-      const { notes } = CHORDS[Math.floor(i / 32)]!;
+  arp(ctx, section) {
+    const { notes } = CHORDS[section]!;
+    for (let i = 0; i < 32; i++) {
       const octave = Math.floor(i / 8) % 4 === 3 ? 12 : 0;
-      const at = start + i * BEAT / 4;
+      const at = i * BEAT / 4;
       const gain = i % 3 === 0 ? 0.13 : 0.08;
       tone(ctx, { type: 'triangle', from: hz(notes[ARP[i % 8]!]! + octave), at, length: 0.22, gain, filter: 3200 });
     }
   },
-  kick(ctx, start) {
-    for (let i = 0; i < BARS * 4; i++) {
-      const at = start + i * BEAT;
+  kick(ctx) {
+    for (let i = 0; i < 8; i++) {
+      const at = i * BEAT;
       tone(ctx, { type: 'sine', from: 150, to: 44, at, length: 0.26, gain: 0.55 });
       if (i % 2 === 1) hiss(ctx, { at, length: 0.13, gain: 0.16, type: 'bandpass', from: 1900, q: 0.8 });
     }
@@ -189,18 +190,28 @@ async function render(length: number, build: (ctx: BaseAudioContext) => void): P
   return ctx.startRendering();
 }
 
+/** Gives the game a frame between two pieces of work. */
+const breathe = () => new Promise((resolve) => setTimeout(resolve, 40));
+
 /**
- * Renders two loops and keeps the second, so tails of the last notes ring into the
- * beginning and the loop has no seam.
+ * Renders section by section so the main thread never stalls for long. Every section is
+ * longer than two bars; what rings on is added to the next one and, at the end, to the
+ * beginning, so the loop has no seam.
  */
-export async function renderLayer(ctx: BaseAudioContext, name: LayerName): Promise<AudioBuffer> {
-  const both = await render(LOOP * 2, (c) => {
-    LAYERS[name](c, 0);
-    LAYERS[name](c, LOOP);
-  });
+export async function renderLayer(name: LayerName): Promise<AudioBuffer> {
   const frames = Math.round(LOOP * RATE);
-  const loop = ctx.createBuffer(1, frames, RATE);
-  loop.copyToChannel(both.getChannelData(0).subarray(both.length - frames), 0);
+  const loop = new AudioBuffer({ numberOfChannels: 1, length: frames, sampleRate: RATE });
+  const out = loop.getChannelData(0);
+  for (let section = 0; section < CHORDS.length; section++) {
+    const part = await render(LOOP / CHORDS.length + TAIL, (c) => LAYERS[name](c, section));
+    const data = part.getChannelData(0);
+    const from = Math.round((frames * section) / CHORDS.length);
+    for (let i = 0; i < data.length; i++) {
+      const at = (from + i) % frames;
+      out[at] = out[at]! + data[i]!;
+    }
+    await breathe();
+  }
   return loop;
 }
 
