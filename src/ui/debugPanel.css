@@ -1,0 +1,11 @@
+.debug {
+  position: absolute; top: 0; right: 70px; width: 270px; max-height: 100%; overflow: auto;
+  padding: 8px 10px; background: rgb(28 14 32 / 0.86); color: #fff3de;
+  font: 12px/1.45 ui-monospace, Menlo, monospace; pointer-events: auto; touch-action: pan-y;
+}
+.debug pre { font: inherit; white-space: pre-wrap; }
+.debug label { display: grid; grid-template-columns: 1fr 88px 40px; gap: 6px; align-items: center; min-height: 26px; }
+.debug input[type='range'] { width: 88px; height: 22px; }
+.debug input[type='checkbox'] { width: 18px; height: 18px; }
+.debug button { min-height: 32px; padding: 0 10px; margin: 4px 4px 4px 0; font: inherit; border-radius: 6px; }
+.debug summary { min-height: 28px; cursor: pointer; }
