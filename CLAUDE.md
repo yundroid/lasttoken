@@ -1,0 +1,42 @@
+# Last Token
+
+First-person endless reflex game for phones (landscape). `docs/GDD.md` is the single source of truth; read the relevant section before changing behaviour.
+
+## Working agreement
+- Talk to the user in Turkish. Code, identifiers and commit messages are in English.
+- One stage (GDD §11) = one branch = one PR. **Stop after each stage until the user has tried it on a phone and approved.**
+- Never report something as working if it was not verified. PRs separate "denendi" from "telefonda denenmeli".
+- New dependencies need a written reason; third-party assets and libraries go into `THIRD_PARTY.md` with their licence.
+- No keys, certificates or passwords in the repo.
+
+## Commands
+- `npm run dev`: dev server (`?debug=1` developer panel, `?seed=7` fixed seed)
+- `npm run check`: lint, typecheck, unit tests, build (run before every push)
+- `npm run test`: Vitest, including the 200-seed autopilot proof
+- `npm run build && npm run e2e`: Playwright against the production build
+
+## Architecture
+- `src/config/`: every tunable number, colour and the game name (`APP_NAME`; also written in `public/manifest.webmanifest`)
+- `src/core/`: `Simulation` (one run), fixed 120 Hz `FixedLoop`, seeded hash, pacing, autopilot
+- `src/world/`: `SafePaths` first, then `BlockField` carves blocks around them; swept collision
+- `src/adapt/`: habit model (added in stage 2)
+- `src/input/`: `tiltMath` (pure) + `TiltInput` (all platform differences) + `DigitalInput`
+- `src/render/`: Three.js only here. Reads the simulation, never writes to it
+- `src/ui/`, `src/i18n/`, `src/storage/`: DOM, texts, versioned save
+- `src/game.ts`: the app state machine that wires everything together
+
+## Invariants
+1. No vehicle or character on screen, only the light dot in the exact centre.
+2. Collision radius 0.18; blocks at least 1 wide; collision boxes are never larger than the visible shape.
+3. There is always a passable way. Nothing (events, difficulty, adaptation) may break the safe path. The autopilot test must pass on 200 seeds × 10,000 m.
+4. The safe path uses at most 60% of the lateral speed available at that point.
+5. `core`, `world`, `adapt` import neither Three.js nor DOM, and never use `Math.random` or the clock (enforced by ESLint).
+6. Same seed + same steering = same run. Simulation tuning is snapshotted at run start.
+7. Crash to playing again takes under 1 second.
+8. No allocation per frame during a run: reuse the pools and typed arrays.
+9. Must not resemble other games, see GDD §3.
+
+## Pitfalls
+- `screen.orientation.angle` has opposite signs on iOS and Android for the same pose. `TiltInput` decides the landscape side from gravity; do not "simplify" this.
+- Rows of blocks are shifted sideways at random. Without it, slot borders line up into straight lanes that never crash.
+- TypeScript stays on 6.0 until typescript-eslint supports 7. `@playwright/test` is pinned to match the browser of the cloud environment.
