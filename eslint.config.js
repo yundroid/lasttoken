@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 const browserGlobals = ['window', 'document', 'navigator', 'localStorage', 'screen', 'performance', 'requestAnimationFrame'];
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'test-results', 'playwright-report'] },
+  { ignores: ['dist', 'node_modules', 'android', 'test-results', 'playwright-report'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

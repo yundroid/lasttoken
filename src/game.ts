@@ -282,11 +282,12 @@ export class Game {
     return this.crashTime >= (this.usesTilt ? tuning.crash.inputLock : tuning.crash.inputLockTouch);
   }
 
-  /** Android: full screen locked to landscape. iPhones have neither API. */
+  /** Android browsers: full screen locked to landscape. iPhones have neither API; the app needs none. */
   private enterFullscreen(): void {
     const root = document.documentElement;
     const needsPrompt = 'requestPermission' in (window.DeviceOrientationEvent ?? {});
-    if (!this.touchDevice || needsPrompt || document.fullscreenElement || !root.requestFullscreen) return;
+    const isApp = 'Capacitor' in window;
+    if (isApp || !this.touchDevice || needsPrompt || document.fullscreenElement || !root.requestFullscreen) return;
     const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
     root.requestFullscreen({ navigationUI: 'hide' })
       .then(() => orientation.lock?.('landscape'))
