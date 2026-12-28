@@ -18,3 +18,17 @@ npm run check      # lint, tip kontrolü, testler, derleme
 4. Adres: `https://yundroid.github.io/lasttoken/`
 
 `main` dalına her birleştirme siteyi günceller.
+
+## Android
+
+**Hazır APK:** GitHub'da **Actions → Android APK** altında son başarılı çalışmayı aç, en alttaki **Artifacts** bölümünden `last-token-debug.apk` dosyasını indir (GitHub'a giriş gerekir). Bu yalnızca deneme sürümüdür. Her derleme farklı bir deneme imzası taşır; "uygulama yüklenmedi" uyarısı alırsan önce eski sürümü kaldır (rekor silinir).
+
+**Bilgisayarda derlemek:** Node.js 24, güncel Android Studio ve Android SDK 37 gerekir.
+
+```
+npm ci
+npm run android        # oyunu derler, android/ içine kopyalar
+npx cap open android   # Android Studio'yu açar, oradan Run
+```
+
+Oyun kodu her değiştiğinde `npm run android` yeniden çalıştırılmalı.
