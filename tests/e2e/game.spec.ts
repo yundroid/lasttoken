@@ -4,6 +4,7 @@ interface GameHandle {
   screen: string;
   sim: {
     x: number;
+    vx: number;
     z: number;
     crashed: boolean;
     score: number;
@@ -173,8 +174,8 @@ test.describe('phone', () => {
     await tilt(page, 28);
     await expect.poll(() => playerX(page)).toBeGreaterThan(0.8);
     await tilt(page, -12);
-    const x = await playerX(page);
-    await expect.poll(() => playerX(page)).toBeLessThan(x);
+    // Momentum carries on for a moment, so check the direction of travel, not the position.
+    await expect.poll(() => page.evaluate(() => window.__game.sim.vx)).toBeLessThan(0);
   });
 
   test('denied motion permission falls back to touch and says why', async ({ page }) => {
