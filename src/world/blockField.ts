@@ -1,3 +1,4 @@
+import type { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
 import { difficultyAt, lerp, speedAt } from '../core/pacing';
 import { hash01 } from '../core/rng';
@@ -16,12 +17,13 @@ const SALT_DEPTH = 25;
 const SALT_JITTER = 26;
 const SALT_HEIGHT = 27;
 const SALT_SHIFT = 28;
+const SALT_NARROW = 29;
 /** Extra clear length in front of and behind a block when carving the path. */
 const PATH_MARGIN = 0.5;
 
 /**
  * Pooled obstacle field: a ring of rows, each a ring of lateral slots. A block is a
- * pure function of (seed, row, slot), so the world does not depend on the route taken.
+ * pure function of (seed, row, slot) and the network's frozen reaction at that distance.
  */
 export class BlockField {
   readonly active = new Uint8Array(MAX_BLOCKS);
@@ -31,6 +33,8 @@ export class BlockField {
   readonly z1 = new Float64Array(MAX_BLOCKS);
   readonly height = new Float64Array(MAX_BLOCKS);
   readonly tint = new Float64Array(MAX_BLOCKS);
+  /** 1 = the gap to the right of this block is a rewarded narrow gap. */
+  readonly gate = new Uint8Array(MAX_BLOCKS);
   /** Smallest gap to the player while passing; -1 once the pass was reported. */
   private readonly gap = new Float64Array(MAX_BLOCKS);
 
@@ -41,7 +45,12 @@ export class BlockField {
   /** Changes whenever any block changes, so the renderer knows when to upload. */
   revision = 0;
 
-  constructor(private t: SimTuning, private seed: number, private readonly paths: SafePaths) {}
+  constructor(
+    private t: SimTuning,
+    private seed: number,
+    private readonly paths: SafePaths,
+    private readonly pressure: Pressure,
+  ) {}
 
   reset(t: SimTuning, seed: number, x: number): void {
     this.t = t;
@@ -69,6 +78,7 @@ export class BlockField {
       this.rowZ[ring] = nextZ;
       this.newest = next;
       for (let s = this.lowSlot; s < this.lowSlot + SLOTS; s++) this.fill(ring, s);
+      this.markGates(ring, this.lowSlot, this.lowSlot + SLOTS);
       this.revision++;
     }
   }
@@ -111,6 +121,54 @@ export class BlockField {
     return hit;
   }
 
+  /** Nearest block straight ahead of x within `reach`, or -1. */
+  findAhead(x: number, z: number, reach: number): number {
+    const { radius } = this.t.player;
+    const slot = Math.floor(x / this.t.blocks.slotWidth);
+    let best = -1;
+    let bestZ = z + reach;
+    for (let r = 0; r < ROWS; r++) {
+      if (this.rowIndex[r]! < 0) continue;
+      for (let s = slot - 3; s <= slot + 2; s++) {
+        const i = r * SLOTS + mod(s, SLOTS);
+        if (!this.active[i] || this.z0[i]! <= z || this.z0[i]! >= bestZ) continue;
+        if (x < this.x0[i]! - radius || x > this.x1[i]! + radius) continue;
+        best = i;
+        bestZ = this.z0[i]!;
+      }
+    }
+    return best;
+  }
+
+  /** Free width directly beside a block in its own row, capped at two slots. */
+  gapBeside(block: number, side: 1 | -1): number {
+    const row = Math.floor(block / SLOTS) * SLOTS;
+    let gap = 2 * this.t.blocks.slotWidth;
+    for (let n = 1; n <= 4; n++) {
+      const i = row + mod((block % SLOTS) + side * n, SLOTS);
+      if (!this.active[i]) continue;
+      const free = side > 0 ? this.x0[i]! - this.x1[block]! : this.x0[block]! - this.x1[i]!;
+      if (free > 0) gap = Math.min(gap, free);
+    }
+    return gap;
+  }
+
+  /** True when the step from az to bz went through a rewarded gap. Each pays once. */
+  takeGate(x: number, az: number, bz: number): boolean {
+    const slot = Math.floor(x / this.t.blocks.slotWidth);
+    for (let r = 0; r < ROWS; r++) {
+      if (this.rowIndex[r]! < 0 || this.rowZ[r]! <= az || this.rowZ[r]! > bz) continue;
+      for (let s = slot - 3; s <= slot + 1; s++) {
+        const i = r * SLOTS + mod(s, SLOTS);
+        if (!this.gate[i] || x <= this.x1[i]! || x >= this.x0[r * SLOTS + mod(s + 1, SLOTS)]!) continue;
+        this.gate[i] = 0;
+        this.revision++;
+        return true;
+      }
+    }
+    return false;
+  }
+
   private lowSlotFor(x: number): number {
     return Math.floor(x / this.t.blocks.slotWidth) - SLOTS / 2;
   }
@@ -123,8 +181,42 @@ export class BlockField {
     for (let r = 0; r < ROWS; r++) {
       if (this.rowIndex[r]! < 0) continue;
       for (let s = from; s < to; s++) this.fill(r, s);
+      this.markGates(r, from - 1, to);
     }
     this.revision++;
+  }
+
+  private isWide(row: number, slot: number): boolean {
+    return hash01(this.seed, SALT_WIDE, row, Math.floor(slot / 2)) < this.t.blocks.wideChance;
+  }
+
+  private isFilled(row: number, slot: number, rowZ: number): boolean {
+    const b = this.t.blocks;
+    const density = lerp(b.densityEasy, b.densityHard, difficultyAt(this.t, rowZ));
+    const lean = this.pressure.densityAt((slot + 0.5) * b.slotWidth, rowZ);
+    return hash01(this.seed, SALT_FILL, row, slot) < density * lean;
+  }
+
+  /** Should the gap between this slot and the next become a narrow, rewarded one? */
+  private isNarrow(row: number, slot: number, rowZ: number): boolean {
+    const chance = this.pressure.wideAt(rowZ) * this.t.adapt.narrowChance;
+    return chance > 0
+      && hash01(this.seed, SALT_NARROW, row, slot) < chance
+      && !this.isWide(row, slot) && !this.isWide(row, slot + 1)
+      && this.isFilled(row, slot, rowZ) && this.isFilled(row, slot + 1, rowZ);
+  }
+
+  /** A gate exists only where both neighbours survived with their full width. */
+  private markGates(ring: number, from: number, to: number): void {
+    const row = this.rowIndex[ring]!;
+    const rowZ = this.rowZ[ring]!;
+    for (let s = from; s < to; s++) {
+      const i = ring * SLOTS + mod(s, SLOTS);
+      const next = ring * SLOTS + mod(s + 1, SLOTS);
+      const open = this.active[i] && this.active[next] && this.isNarrow(row, s, rowZ)
+        && Math.abs(this.x0[next]! - this.x1[i]! - this.t.blocks.minGap) < 1e-6;
+      this.gate[i] = open ? 1 : 0;
+    }
   }
 
   private fill(ring: number, slot: number): void {
@@ -133,13 +225,13 @@ export class BlockField {
     const rowZ = this.rowZ[ring]!;
     const i = ring * SLOTS + mod(slot, SLOTS);
     this.active[i] = 0;
+    this.gate[i] = 0;
 
     // Two neighbouring slots sometimes merge into one wide block owned by the even slot.
     const even = mod(slot, 2) === 0;
-    const wide = hash01(this.seed, SALT_WIDE, row, Math.floor(slot / 2)) < b.wideChance;
+    const wide = this.isWide(row, slot);
     if (wide && !even) return;
-    const density = lerp(b.densityEasy, b.densityHard, difficultyAt(this.t, rowZ));
-    if (hash01(this.seed, SALT_FILL, row, slot) >= density) return;
+    if (!this.isFilled(row, slot, rowZ)) return;
 
     const room = (wide ? 2 : 1) * b.slotWidth - b.minGap;
     const width = lerp(wide ? b.slotWidth : b.minWidth, room, hash01(this.seed, SALT_WIDTH, row, slot));
@@ -148,8 +240,14 @@ export class BlockField {
     const left = slot * b.slotWidth + shift + b.minGap / 2;
     let x0 = left + (room - width) * hash01(this.seed, SALT_OFFSET, row, slot);
     let x1 = x0 + width;
+    // Narrow gaps grow existing blocks towards each other; they never add blocks.
+    const narrowLeft = this.isNarrow(row, slot - 1, rowZ);
+    const narrowRight = this.isNarrow(row, slot, rowZ);
+    if (narrowLeft) x0 = left;
+    if (narrowRight) x1 = left + room;
     const depth = lerp(b.minDepth, b.maxDepth, hash01(this.seed, SALT_DEPTH, row, slot));
-    const jitter = (hash01(this.seed, SALT_JITTER, row, slot) * 2 - 1) * b.rowJitter * this.rowSpacing(rowZ);
+    const aligned = narrowLeft || narrowRight ? 0 : 1;
+    const jitter = aligned * (hash01(this.seed, SALT_JITTER, row, slot) * 2 - 1) * b.rowJitter * this.rowSpacing(rowZ);
     const z0 = rowZ + jitter - depth / 2;
     const z1 = z0 + depth;
 
