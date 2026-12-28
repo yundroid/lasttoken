@@ -182,7 +182,7 @@ Alışkanlık modeli, tepkiler, HUD yüzdesi, mesajlar, sonuç analizi. Testte s
 Halüsinasyon, tahmin kapıları, dikkat modu, ses, titreşim, ilk açılışta 20 saniyelik oynayarak öğrenme.
 
 **Aşama 4: Dünya**
-Diğer üç katman, olaylar, menüler, ayarlar, puanla açılan ışık noktası görünümleri, İngilizce.
+Diğer üç katman, olaylar, menüler, ayarlar, puanla açılan ışık noktası görünümleri, koşularda kazanılan puanla alınan kalıcı özellikler (Atölye), İngilizce.
 
 **Aşama 5: Mağaza hazırlığı**
 Capacitor projeleri, ikon ve açılış ekranı, gizlilik metni taslağı, mağaza açıklaması, sürüm adımları.
