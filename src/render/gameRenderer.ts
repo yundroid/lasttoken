@@ -7,6 +7,8 @@ import { tuning } from '../config/tuning';
 import type { Simulation } from '../core/simulation';
 import { MAX_BLOCKS, SLOTS } from '../world/blockField';
 import { createGateGeometry, createTowerGeometry } from './blockGeometry';
+import type { Lane } from '../world/forks';
+import { ForkGates } from './forkGates';
 import { PathRibbon } from './pathRibbon';
 import { QualityController } from './quality';
 import * as shaders from './shaders';
@@ -41,6 +43,9 @@ export class GameRenderer {
   private readonly world = new Group();
   private readonly blocks: InstancedMesh;
   private readonly gates: InstancedMesh;
+  private readonly fake = new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS), 1);
+  private readonly time = { value: 0 };
+  private readonly forks: ForkGates;
   private readonly tint = new InstancedBufferAttribute(new Float32Array(MAX_BLOCKS), 1);
   private readonly ground: ShaderMaterial;
   private readonly token: ShaderMaterial;
@@ -52,7 +57,7 @@ export class GameRenderer {
   private lean = 0;
   private pulse = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement, palette: LayerPalette) {
+  constructor(private readonly canvas: HTMLCanvasElement, palette: LayerPalette, laneLabel: (lane: Lane) => [string, string]) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     const c = (hex: number) => ({ value: new Color(hex) });
     const fog = { uFog: c(palette.horizon), uView: { value: tuning.sim.blocks.viewDistance } };
@@ -80,6 +85,7 @@ export class GameRenderer {
 
     const towers = createTowerGeometry();
     towers.setAttribute('aTint', this.tint.setUsage(DynamicDrawUsage));
+    towers.setAttribute('aFake', this.fake.setUsage(DynamicDrawUsage));
     this.blocks = new InstancedMesh(
       towers,
       new ShaderMaterial({
@@ -92,6 +98,7 @@ export class GameRenderer {
           uTopColor: c(palette.blockTop),
           uLine: c(palette.blockLine),
           uLight: c(palette.blockLight),
+          uTime: this.time,
         },
       }),
       MAX_BLOCKS,
@@ -115,6 +122,11 @@ export class GameRenderer {
     this.gates.renderOrder = 2;
     this.world.add(this.blocks, this.gates);
 
+    this.forks = new ForkGates(palette, laneLabel, fog.uView, new Color(palette.blockSide), new Color(palette.reward));
+    // Signs use the embedded font, so wait for it before drawing them.
+    const { safe, risks } = tuning.sim.fork;
+    void document.fonts.load("800 128px 'Sora Variable'", '%x0123456789güvenli').finally(() => this.forks.prepare([safe, ...risks]));
+
     this.token = new ShaderMaterial({
       vertexShader: shaders.TOKEN_VERTEX,
       fragmentShader: shaders.TOKEN_FRAGMENT,
@@ -129,7 +141,7 @@ export class GameRenderer {
     this.camera.add(this.tokenMesh);
     this.camera.rotation.order = 'YXZ';
 
-    this.scene.add(sky, ground, this.world, this.ribbon.mesh, this.camera);
+    this.scene.add(sky, ground, this.world, this.ribbon.mesh, this.forks.group, this.camera);
     this.resize();
   }
 
@@ -160,6 +172,8 @@ export class GameRenderer {
     offset.x = x % GROUND_PERIOD;
     offset.y = z % GROUND_PERIOD;
     this.ribbon.update(sim, x, z);
+    this.forks.update(sim, x, z);
+    this.time.value = (this.time.value + view.dt) % 1000;
 
     this.lean += (view.steer - this.lean) * (1 - Math.exp(-view.dt / cam.smoothing));
     const { crash } = view;
@@ -201,6 +215,7 @@ export class GameRenderer {
     this.originZ = oz;
     const m = this.blocks.instanceMatrix.array as Float32Array;
     const tint = this.tint.array as Float32Array;
+    const fake = this.fake.array as Float32Array;
     const gate = this.gates.instanceMatrix.array as Float32Array;
     let n = 0;
     let gates = 0;
@@ -215,6 +230,7 @@ export class GameRenderer {
       m[o + 14] = oz - (b.z0[i]! + b.z1[i]!) / 2;
       m[o + 15] = 1;
       tint[n] = b.tint[i]!;
+      fake[n] = b.fake[i]!;
       n++;
       if (b.gate[i] && gates < MAX_GATES) {
         const right = i % SLOTS === SLOTS - 1 ? i - SLOTS + 1 : i + 1;
@@ -232,5 +248,6 @@ export class GameRenderer {
     this.blocks.count = n;
     this.blocks.instanceMatrix.needsUpdate = true;
     this.tint.needsUpdate = true;
+    this.fake.needsUpdate = true;
   }
 }

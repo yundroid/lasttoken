@@ -12,6 +12,8 @@ export interface UiActions {
   resume(): void;
   recalibrate(): void;
   settingsChanged(): void;
+  replayTutorial(): void;
+  skipTutorial(): void;
 }
 
 export interface RunResult {
@@ -31,6 +33,11 @@ export class Ui {
   private readonly speed = h('div', 'speed');
   private readonly speedValue = h('b');
   private readonly speedBar = h('i');
+  private readonly lane = h('div', 'lane');
+  private readonly focus = h('div', 'focus');
+  private readonly focusLabel = h('span');
+  private readonly focusBar = h('i');
+  private readonly lesson = h('div', 'lesson');
   private readonly prediction = h('div', 'prediction');
   private readonly insight = h('div', 'insight');
   private readonly combo = h('div', 'combo');
@@ -50,6 +57,9 @@ export class Ui {
   private shownSpeed = -1;
   private shownCombo = -1;
   private shownPrediction = '';
+  private shownLane = -1;
+  private shownFocus = '';
+  private shownGateAhead = false;
   private popupTimer = 0;
   private insightTimer = 0;
   private toastTimer = 0;
@@ -62,7 +72,9 @@ export class Ui {
     const pause = this.button('pause', '', () => actions.pause());
     pause.setAttribute('aria-label', text('pause'));
     pause.append(h('span'), h('span'));
-    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.speed, this.prediction, this.combo), pause);
+    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.speed, this.prediction, this.combo), h('div', 'hud-right', pause, this.lane));
+    this.focus.append(this.focusLabel, h('span', 'track', this.focusBar));
+    const skip = this.button('skip', text('skip'), () => actions.skipTutorial());
 
     const menu = h(
       'section', 'screen menu',
@@ -103,7 +115,7 @@ export class Ui {
     const rotate = h('div', 'rotate', h('span', 'phone'), h('p', '', text('rotate')), h('small', '', text('rotateHint')));
     this.toast.setAttribute('role', 'status');
     root.append(
-      h('div', 'tear'), hud, this.popup, this.insight, this.count, menu, paused, result, this.settingsPanel, this.toast, rotate,
+      h('div', 'tear'), hud, this.focus, this.popup, this.insight, this.lesson, skip, this.count, menu, paused, result, this.settingsPanel, this.toast, rotate,
     );
   }
 
@@ -149,6 +161,39 @@ export class Ui {
     this.speedBar.style.transform = `scaleX(${Math.min(1, share).toFixed(3)})`;
   }
 
+  /** Factor of the current lane behind a prediction gate, 0 = none. */
+  setLane(factor: number): void {
+    if (factor === this.shownLane) return;
+    this.shownLane = factor;
+    this.lane.classList.toggle('show', factor > 1);
+    if (factor > 1) this.lane.replaceChildren(h('b', '', `x${factor}`), text('riskyLane'));
+  }
+
+  /** Moves short texts off the signs while a prediction gate is ahead. */
+  setGateAhead(ahead: boolean): void {
+    if (ahead === this.shownGateAhead) return;
+    this.shownGateAhead = ahead;
+    this.root.classList.toggle('gate-ahead', ahead);
+  }
+
+  /** `energy` 0..1; while focus runs, `left` counts down from 1 to 0. */
+  setFocus(energy: number, left: number, readyText: string): void {
+    const state = left > 0 ? 'on' : energy >= 1 ? 'ready' : energy > 0 ? 'some' : 'none';
+    if (state !== this.shownFocus) {
+      this.shownFocus = state;
+      this.focus.dataset.state = state;
+      this.root.classList.toggle('focusing', state === 'on');
+      this.focusLabel.textContent = state === 'ready' ? readyText : text('focus');
+    }
+    if (state !== 'none') this.focusBar.style.transform = `scaleX(${(left > 0 ? left : energy).toFixed(3)})`;
+  }
+
+  /** Instruction of the tutorial; null ends it. */
+  setLesson(message: string | null): void {
+    this.root.classList.toggle('learning', message !== null);
+    this.lesson.textContent = message ?? '';
+  }
+
   /** `share` 0..1 = how well the network predicts the player, null = still watching. */
   setPrediction(share: number | null, bonus: number): void {
     const factor = bonus >= 1.05 ? `  ${formatFactor(bonus)}` : '';
@@ -168,7 +213,12 @@ export class Ui {
   }
 
   showPoints(label: string, points: number): void {
-    this.popup.textContent = `${label} +${formatNumber(points)}`;
+    this.showNote(`${label} +${formatNumber(points)}`);
+  }
+
+  /** Short text in the middle of the view. */
+  showNote(message: string): void {
+    this.popup.textContent = message;
     this.popup.classList.remove('show');
     void this.popup.offsetWidth; // restart the CSS animation
     this.popup.classList.add('show');
@@ -247,7 +297,7 @@ export class Ui {
       changed();
     });
 
-    const toggle = (key: 'invert' | 'reduceMotion') => {
+    const toggle = (key: 'invert' | 'reduceMotion' | 'sound' | 'haptics') => {
       const box = h('input');
       box.type = 'checkbox';
       box.checked = s[key];
@@ -263,9 +313,12 @@ export class Ui {
       h('h2', '', text('settings')),
       h('div', 'line', text('control'), control),
       h('label', 'line', text('sensitivity'), h('span', 'slider', slider, shown)),
-      toggle('invert'),
-      toggle('reduceMotion'),
-      this.button('primary', text('close'), () => this.settingsPanel.classList.remove('open')),
+      h('div', 'pair', toggle('invert'), toggle('reduceMotion'), toggle('sound'), toggle('haptics')),
+      h(
+        'div', 'row',
+        this.button('primary', text('close'), () => this.settingsPanel.classList.remove('open')),
+        this.button('soft', text('replayTutorial'), () => this.actions.replayTutorial()),
+      ),
     );
   }
 }

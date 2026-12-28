@@ -1,10 +1,14 @@
+import { AudioEngine } from './audio/audioEngine';
+import type { EffectName } from './audio/synth';
+import { Haptics } from './audio/haptics';
 import { analyse } from './adapt/insight';
 import { DATA_CITY } from './config/layers';
 import { tuning } from './config/tuning';
 import { autopilotSteer } from './core/autopilot';
 import { FixedLoop } from './core/loop';
 import { Simulation } from './core/simulation';
-import { analysisText, text } from './i18n/strings';
+import { Tutorial, tutorialTuning } from './core/tutorial';
+import { analysisText, formatNumber, text } from './i18n/strings';
 import { DigitalInput } from './input/digitalInput';
 import { browserTiltEnvironment, TiltInput } from './input/tiltInput';
 import { GameRenderer } from './render/gameRenderer';
@@ -31,6 +35,13 @@ export class Game {
   private seenNearMisses = 0;
   private seenNarrowGaps = 0;
   private seenInsights = 0;
+  private seenHallucinations = 0;
+  private seenLanes = 0;
+  private wasFocused = false;
+  private tutorial: Tutorial | null = null;
+  private lastTap = { time: -Infinity, x: 0, y: 0 };
+  private readonly audio = new AudioEngine();
+  private readonly haptics = new Haptics();
   /** Runs steered by the debug autopilot must not teach the network. */
   private autopilotUsed = false;
   private needsCalibration = true;
@@ -47,7 +58,10 @@ export class Game {
     private readonly fixedSeed: number | null,
     private readonly debug: DebugPanel | null,
   ) {
-    this.renderer = new GameRenderer(canvas, DATA_CITY);
+    this.renderer = new GameRenderer(canvas, DATA_CITY, (lane) => [
+      `%${formatNumber(lane.safety * 100)} ${text('laneSafety')}`,
+      `x${lane.factor}`,
+    ]);
     this.sim = new Simulation(structuredClone(tuning.sim), this.nextSeed());
     this.loop = new FixedLoop(tuning.sim.stepHz, tuning.flow.maxFrame, () => this.sim.step(this.steer));
     this.ui = new Ui(root, this.save.settings, {
@@ -58,10 +72,16 @@ export class Game {
       resume: () => void this.resume(),
       recalibrate: () => (this.needsCalibration = true),
       settingsChanged: () => this.applySettings(),
+      replayTutorial: () => {
+        this.save.tutorialDone = false;
+        void this.start();
+      },
+      skipTutorial: () => this.endTutorial(),
     });
     this.applySettings();
     this.tilt.listen(window);
     this.digital.listen(window, canvas);
+    canvas.addEventListener('pointerdown', (e) => this.detectDoubleTap(e));
     this.listen();
     this.show('menu');
     requestAnimationFrame((now) => {
@@ -94,6 +114,8 @@ export class Game {
       this.needsCalibration = true;
     }
     document.body.classList.toggle('reduce-motion', this.save.settings.reduceMotion);
+    this.audio.setEnabled(this.save.settings.sound);
+    this.haptics.enabled = this.save.settings.haptics;
     writeSave(this.save);
     this.ui.setMenu(this.save.bestScore, this.controlHint());
   }
@@ -116,20 +138,119 @@ export class Game {
     if (this.starting) return;
     this.starting = true;
     const asked = this.askForTilt();
+    this.audio.unlock();
     this.enterFullscreen();
     await asked;
     this.starting = false;
 
-    this.sim.reset(structuredClone(tuning.sim), this.nextSeed(), this.save.habits);
-    this.seenNearMisses = this.seenNarrowGaps = this.seenInsights = 0;
-    this.autopilotUsed = false;
+    this.tutorial = this.save.tutorialDone ? null : new Tutorial();
+    this.newRun();
     this.needsCalibration = true;
     this.begin();
+    this.showLesson();
     void this.keepAwake();
     if (document.hidden || this.portrait.matches) this.pause();
   }
 
+  private newRun(): void {
+    const t = structuredClone(tuning.sim);
+    this.sim.reset(this.tutorial ? tutorialTuning(t) : t, this.nextSeed(), this.save.habits);
+    this.seenNearMisses = this.seenNarrowGaps = this.seenInsights = this.seenHallucinations = this.seenLanes = 0;
+    this.wasFocused = false;
+    this.autopilotUsed = false;
+  }
+
+  /** Goes straight from the lesson into a real run, with a countdown to settle in. */
+  private endTutorial(): void {
+    if (!this.tutorial) return;
+    this.tutorial = null;
+    this.save.tutorialDone = true;
+    writeSave(this.save);
+    this.newRun();
+    this.countdown = tuning.flow.resumeCountdown;
+    this.show('countdown');
+    this.ui.setLesson(text('learnDone'));
+  }
+
+  private showLesson(): void {
+    const mode = !this.touchDevice ? 'Keys' : this.usesTilt ? 'Tilt' : 'Touch';
+    const step = this.tutorial?.step;
+    if (step === 'right') this.ui.setLesson(text(`learnRight${mode}`));
+    else if (step === 'left') this.ui.setLesson(text(`learnLeft${mode}`));
+    else if (step === 'dodge') this.ui.setLesson(text('learnDodge'));
+    else if (step === 'fake') this.ui.setLesson(text('learnFake'));
+    else if (step === 'focus') this.ui.setLesson(text(this.touchDevice ? 'learnFocusTouch' : 'learnFocusKeys'));
+    else this.ui.setLesson(null);
+  }
+
+  private teach(tutorial: Tutorial, dt: number): void {
+    if (this.sim.crashed && tutorial.forgive(this.sim)) {
+      this.feel('crash', 'nearMiss');
+      this.ui.showNote(text('learnHit'));
+    }
+    if (!tutorial.update(dt, this.sim, this.steer)) return;
+    if (tutorial.step === 'done') this.endTutorial();
+    else this.showLesson();
+  }
+
+  private detectDoubleTap(e: PointerEvent): void {
+    const { time, x, y } = this.lastTap;
+    const near = Math.hypot(e.clientX - x, e.clientY - y) <= tuning.doubleTap.distance;
+    const isDouble = near && e.timeStamp - time <= tuning.doubleTap.time * 1000;
+    this.lastTap = { time: isDouble ? -Infinity : e.timeStamp, x: e.clientX, y: e.clientY };
+    if (isDouble) this.focus();
+  }
+
+  private focus(): void {
+    if (this.screen !== 'run' || !this.sim.activateFocus()) return;
+    this.wasFocused = true;
+    this.feel('focusOn', 'focus');
+  }
+
+  private feel(sound: EffectName, touch: keyof typeof tuning.haptics | null, rate = 1, pan = 0): void {
+    this.audio.play(sound, rate, pan);
+    if (touch) this.haptics.play(touch);
+  }
+
+  /** Turns everything that happened in the simulation since the last frame into feedback. */
+  private showEvents(): void {
+    const { sim, ui } = this;
+    if (sim.nearMisses > this.seenNearMisses) {
+      this.seenNearMisses = sim.nearMisses;
+      ui.showPoints(text('nearMiss'), sim.lastNearMissPoints);
+      this.renderer.flash();
+      this.feel('nearMiss', 'nearMiss', 1 + 0.06 * (sim.combo - 1), 0.6 * sim.lastNearMissSide);
+    }
+    if (sim.narrowGaps > this.seenNarrowGaps) {
+      this.seenNarrowGaps = sim.narrowGaps;
+      ui.showPoints(text('narrowGap'), sim.lastNarrowPoints);
+      this.renderer.flash();
+      this.feel('reward', 'reward');
+    }
+    if (sim.hallucinations > this.seenHallucinations) {
+      this.seenHallucinations = sim.hallucinations;
+      ui.showPoints(text('hallucination'), sim.lastHallucinationPoints);
+      this.renderer.flash();
+      this.feel('hallucination', 'reward');
+    }
+    if (sim.lanesEntered > this.seenLanes) {
+      this.seenLanes = sim.lanesEntered;
+      ui.showNote(sim.lane > 1 ? `${text('riskyLane')} x${sim.lane}` : text('safeLane'));
+      this.feel('gate', null, sim.lane > 1 ? 1.26 : 1);
+    }
+    if (sim.insights > this.seenInsights && sim.insight) {
+      this.seenInsights = sim.insights;
+      ui.showInsight(text(sim.insight));
+      this.feel('remark', null);
+    }
+    if (this.wasFocused && sim.focusLeft <= 0) {
+      this.wasFocused = false;
+      this.feel('focusOff', null);
+    }
+  }
+
   private begin(): void {
+    if (!this.tutorial) this.ui.setLesson(null);
     this.digital.clear();
     this.loop.reset();
     this.renderer.quality.restart();
@@ -175,6 +296,7 @@ export class Game {
       analysis: analysisText(analyse(sim.t, sim.habits)),
     });
     this.show('crash');
+    this.feel('crash', 'crash');
   }
 
   private readonly frame = (now: number): void => {
@@ -191,21 +313,9 @@ export class Game {
     let crash = 0;
     if (this.screen === 'run') {
       this.steer = this.readSteer(dt);
-      alpha = this.loop.advance(dt);
-      if (sim.nearMisses > this.seenNearMisses) {
-        this.seenNearMisses = sim.nearMisses;
-        this.ui.showPoints(text('nearMiss'), sim.lastNearMissPoints);
-        this.renderer.flash();
-      }
-      if (sim.narrowGaps > this.seenNarrowGaps) {
-        this.seenNarrowGaps = sim.narrowGaps;
-        this.ui.showPoints(text('narrowGap'), sim.lastNarrowPoints);
-        this.renderer.flash();
-      }
-      if (sim.insights > this.seenInsights && sim.insight) {
-        this.seenInsights = sim.insights;
-        this.ui.showInsight(text(sim.insight));
-      }
+      alpha = this.loop.advance(dt * sim.timeScale);
+      this.showEvents();
+      if (this.tutorial) this.teach(this.tutorial, dt);
       if (sim.crashed) {
         alpha = 1;
         this.crash();
@@ -228,6 +338,15 @@ export class Game {
     this.ui.setHud(sim.score, sim.combo, sim.comboTime / sim.t.score.comboWindow);
     this.ui.setSpeed(sim.speed, sim.speed / sim.t.speed.max);
     this.ui.setPrediction(sim.networkActive ? sim.habits.predictability : null, sim.novelty);
+    this.ui.setLane(sim.lane);
+    this.ui.setGateAhead(sim.forks.startNear(sim.z) > sim.z);
+    const { duration, easeIn, easeOut } = sim.t.focus;
+    this.ui.setFocus(sim.energy, sim.focusLeft / duration, text(this.touchDevice ? 'focusReadyTouch' : 'focusReadyKeys'));
+    const glow = Math.max(0, Math.min(1, (duration - sim.focusLeft) / easeIn, sim.focusLeft / easeOut)) * 0.4;
+    this.renderer.ribbon.setGlow(this.debug?.options.showPath ? 0.45 : glow);
+    const pace = (sim.speed - sim.t.speed.start) / Math.max(1, sim.t.speed.max - sim.t.speed.start);
+    const level = this.screen === 'run' ? 1 : this.screen === 'paused' ? 0.15 : 0.4;
+    this.audio.update(this.screen === 'run' ? pace : -0.5, level, sim.focusLeft > 0);
     if (this.debug) this.updateDebug(now, this.debug);
     const active = this.screen === 'run' || this.screen === 'menu';
     if (active && this.renderer.quality.sample(dt)) this.renderer.resize();
@@ -261,7 +380,6 @@ export class Game {
   }
 
   private updateDebug(now: number, panel: DebugPanel): void {
-    this.renderer.ribbon.mesh.visible = panel.options.showPath;
     panel.update(now, {
       fps: this.renderer.quality.fps,
       resolution: this.renderer.quality.scale,
@@ -282,6 +400,7 @@ export class Game {
     });
     let pausedByHide = false;
     document.addEventListener('visibilitychange', () => {
+      this.audio.setAwake(!document.hidden);
       if (document.hidden) {
         pausedByHide = this.screen === 'run' || this.screen === 'countdown';
         this.digital.clear();
@@ -302,6 +421,7 @@ export class Game {
         else this.pause();
       } else if (e.code === 'Space' || e.code === 'Enter') {
         if (e.target instanceof HTMLButtonElement) return; // the button handles it
+        if (this.screen === 'run' && e.code === 'Space') this.focus();
         if (this.screen === 'paused') void this.resume();
         else if (this.screen === 'menu' || this.screen === 'result' || this.canSkipCrash()) void this.start();
       }

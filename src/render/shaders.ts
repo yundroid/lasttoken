@@ -82,6 +82,9 @@ void main() {
 
 export const BLOCK_VERTEX = /* glsl */ `
 attribute float aTint;
+attribute float aFake;
+uniform float uTime;
+flat varying float vFake;
 varying vec3 vNormalW;
 varying vec3 vLocal;
 varying vec3 vEye;
@@ -92,6 +95,9 @@ void main() {
   vLocal = position * scale;
   vNormalW = normal;
   vTint = aTint;
+  vFake = aFake;
+  // Hallucinations sway; the sway grows with height so the outline itself looks unstable.
+  world.x += aFake * (0.12 + 0.06 * vLocal.y) * sin(uTime * 9.0 + vLocal.y * 0.7 + aTint * 40.0);
   vec4 eye = viewMatrix * world;
   vEye = eye.xyz;
   gl_Position = projectionMatrix * eye;
@@ -105,6 +111,8 @@ uniform vec3 uSide;
 uniform vec3 uTopColor;
 uniform vec3 uLine;
 uniform vec3 uLight;
+uniform float uTime;
+flat varying float vFake;
 varying vec3 vNormalW;
 varying vec3 vLocal;
 varying vec3 vEye;
@@ -120,14 +128,16 @@ void main() {
   } else {
     // Stacked records: a dark seam between slabs and a few glowing labels.
     float slab = 0.8;
-    float y = vLocal.y / slab;
+    // The texture of a hallucination keeps drifting up and its slabs slide sideways.
+    float y = vLocal.y / slab - vFake * uTime * 1.6;
     float level = floor(y);
     float w = fwidth(y);
     float seam = 1.0 - smoothstep(0.05, 0.05 + w * 1.5, abs(fract(y + 0.5) - 0.5));
     float detail = 1.0 - smoothstep(0.15, 0.5, w);
     color *= 0.92 + 0.16 * hash(vec2(level, tint * 91.0));
-    color = mix(color, uLine, seam * 0.8 * detail);
+    color = mix(color, mix(uLine, uLight, vFake), seam * 0.8 * max(detail, vFake * 0.7));
     float along = abs(vNormalW.z) > 0.5 ? vLocal.x : vLocal.z;
+    along += vFake * 0.5 * sin(uTime * 5.0 + level * 2.1);
     float cell = floor(along / 0.4);
     vec2 f = vec2(fract(along / 0.4), fract(y));
     float label = step(0.2, f.x) * step(f.x, 0.8) * step(0.36, f.y) * step(f.y, 0.62);
@@ -136,6 +146,10 @@ void main() {
     // Bright foot line: shows exactly where the block meets the ground.
     color = mix(color, uLight, (1.0 - smoothstep(0.1, 0.1 + w, vLocal.y)) * 0.85);
   }
+  // Broken bands running upwards: visible as moving shapes, not only as a colour.
+  float flow = vLocal.y * 0.45 - uTime * 1.3;
+  float broken = step(0.35, fract((vLocal.x + vLocal.z) * 0.28 + floor(flow) * 0.37));
+  color = mix(color, uLight, vFake * broken * 0.6 * (1.0 - smoothstep(0.1, 0.16, fract(flow))));
   gl_FragColor = vec4(applyFog(color, dist), 1.0);
   ${OUTPUT}
 }
@@ -162,6 +176,18 @@ void main() {
   float near = 1.0 - smoothstep(0.45, 0.9, length(vEye) / uView);
   float alpha = vHeight < 0.01 ? 1.0 : 0.92 * (1.0 - vHeight * vHeight);
   gl_FragColor = vec4(uColor, alpha * near);
+  ${OUTPUT}
+}
+`;
+
+/** Tinted floor and borders of the lanes behind a prediction gate. */
+export const LANE_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uAlpha;
+uniform float uView;
+varying vec3 vEye;
+void main() {
+  gl_FragColor = vec4(uColor, uAlpha * (1.0 - smoothstep(0.3, 0.9, length(vEye) / uView)));
   ${OUTPUT}
 }
 `;

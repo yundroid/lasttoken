@@ -8,6 +8,8 @@ export interface Settings {
   sensitivity: number;
   invert: boolean;
   reduceMotion: boolean;
+  sound: boolean;
+  haptics: boolean;
 }
 
 export interface SaveData {
@@ -17,6 +19,7 @@ export interface SaveData {
   settings: Settings;
   /** What the network remembers. Stays on the device. Added in stage 2, so it may be missing. */
   habits: HabitSnapshot;
+  tutorialDone: boolean;
 }
 
 export const SENSITIVITY = { min: 0.5, max: 2, step: 0.1 };
@@ -26,7 +29,8 @@ export function defaultSave(reduceMotion = false): SaveData {
     version: 1,
     bestScore: 0,
     bestDistance: 0,
-    settings: { control: 'tilt', sensitivity: 1, invert: false, reduceMotion },
+    settings: { control: 'tilt', sensitivity: 1, invert: false, reduceMotion, sound: true, haptics: true },
+    tutorialDone: false,
     habits: { ...NO_HABITS },
   };
 }
@@ -49,8 +53,11 @@ export function parseSave(raw: string | null, reduceMotion = false): SaveData {
   if (typeof s.sensitivity === 'number' && Number.isFinite(s.sensitivity)) {
     save.settings.sensitivity = Math.min(SENSITIVITY.max, Math.max(SENSITIVITY.min, s.sensitivity));
   }
-  if (typeof s.invert === 'boolean') save.settings.invert = s.invert;
-  if (typeof s.reduceMotion === 'boolean') save.settings.reduceMotion = s.reduceMotion;
+  for (const key of ['invert', 'reduceMotion', 'sound', 'haptics'] as const) {
+    const value = s[key];
+    if (typeof value === 'boolean') save.settings[key] = value;
+  }
+  save.tutorialDone = data.tutorialDone === true;
   const h = isRecord(data.habits) ? data.habits : {};
   for (const key of ['right', 'wide', 'early', 'hard'] as const) {
     const value = h[key];

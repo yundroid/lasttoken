@@ -2,6 +2,7 @@ import { devices, expect, test, type Page } from '@playwright/test';
 
 interface GameHandle {
   screen: string;
+  tutorial: { step: string } | null;
   sim: {
     x: number;
     vx: number;
@@ -9,6 +10,9 @@ interface GameHandle {
     crashed: boolean;
     score: number;
     networkActive: boolean;
+    lane: number;
+    energy: number;
+    focusLeft: number;
     step(steer: number): void;
     habits: { right: number; samples: number };
   };
@@ -46,6 +50,14 @@ test.beforeEach(({ page }) => {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
+});
+/** Most tests are about real runs, so the first-start lesson counts as done. */
+const skipLesson = (page: Page) => page.addInitScript(() => {
+  if (localStorage.getItem('last-token')) return;
+  localStorage.setItem('last-token', JSON.stringify({ version: 1, tutorialDone: true }));
+});
+test.beforeEach(async ({ page }, info) => {
+  if (!info.title.includes('first start')) await skipLesson(page);
 });
 test.afterEach(() => expect(errors).toEqual([]));
 
@@ -160,6 +172,69 @@ test('returning after a long time in the background still counts down from 3', a
   }
 });
 
+test('first start: the lesson teaches, ends in a real run and is not shown again', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Başla' }).click();
+  const lesson = page.locator('.lesson');
+  await expect(lesson).toHaveText('Sağ ok tuşunu basılı tut');
+  await page.keyboard.down('ArrowRight');
+  await expect(lesson).toHaveText('Şimdi sol ok tuşunu basılı tut');
+  await page.keyboard.up('ArrowRight');
+  await page.keyboard.down('ArrowLeft');
+  await expect(lesson).toContainText('Bloklardan kaç');
+  await page.keyboard.up('ArrowLeft');
+  await expect(lesson).toContainText('sahte', { timeout: 30_000 });
+  await expect(lesson).toContainText('zaman yavaşlar', { timeout: 30_000 });
+  await page.keyboard.press('Space');
+  await expect.poll(() => page.evaluate(() => window.__game.sim.focusLeft)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.__game.tutorial), { timeout: 30_000 }).toBeNull();
+  await screenIs(page, 'run', 10_000);
+  await expect(lesson).toBeHidden();
+  await page.reload();
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await screenIs(page, 'run');
+  expect(await page.evaluate(() => window.__game.tutorial)).toBeNull();
+});
+
+test('first start: the lesson can be skipped and replayed from the settings', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await page.getByRole('button', { name: 'Geç', exact: true }).click();
+  await screenIs(page, 'run', 10_000);
+  await page.getByRole('button', { name: 'Duraklat' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Ayarlar' }).click();
+  await page.getByRole('button', { name: 'Öğreticiyi oyna' }).click();
+  await expect(page.locator('.lesson')).toBeVisible();
+});
+
+test('every sound is audible, does not clip and music loops without a seam', async ({ page }) => {
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Başla' }).click();
+  interface Engine { buffers: Map<string, AudioBuffer>; layers: Map<string, { source: AudioBufferSourceNode }> }
+  const engine = () => (window.__game as unknown as { audio: Engine }).audio;
+  await page.waitForFunction(`(${engine.toString()})().layers.size === 5`, null, { timeout: 40_000 });
+  const stats = await page.evaluate(() => {
+    const { buffers, layers } = (window.__game as unknown as { audio: Engine }).audio;
+    const all: [string, AudioBuffer, boolean][] = [
+      ...[...buffers].map(([n, b]): [string, AudioBuffer, boolean] => [n, b, false]),
+      ...[...layers].map(([n, l]): [string, AudioBuffer, boolean] => [n, l.source.buffer!, true]),
+    ];
+    return all.map(([name, buffer, loop]) => {
+      const d = buffer.getChannelData(0);
+      let peak = 0;
+      for (const v of d) peak = Math.max(peak, Math.abs(v));
+      return { name, peak, seam: loop ? Math.abs(d[0]! - d[d.length - 1]!) : 0 };
+    });
+  });
+  expect(stats).toHaveLength(13);
+  for (const { name, peak, seam } of stats) {
+    expect(peak, name).toBeGreaterThan(0.05);
+    expect(peak, name).toBeLessThanOrEqual(1);
+    expect(seam, name).toBeLessThan(0.05);
+  }
+});
+
 test.describe('phone', () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7 landscape']!;
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
@@ -189,6 +264,27 @@ test.describe('phone', () => {
     const { width, height } = page.viewportSize()!;
     await page.locator('#view').dispatchEvent('pointerdown', { pointerId: 5, clientX: width * 0.2, clientY: height / 2 });
     await expect.poll(() => playerX(page)).toBeLessThan(-0.5);
+  });
+
+  test('a double tap starts focus once the energy is full', async ({ page }) => {
+    await page.goto('/?debug=1&seed=7');
+    await tilt(page, 0);
+    await page.getByRole('button', { name: 'Başla' }).tap();
+    await screenIs(page, 'run');
+    const { width, height } = page.viewportSize()!;
+    const focusLeft = () => page.evaluate(() => window.__game.sim.focusLeft);
+    const doubleTap = () => page.evaluate(([x, y]) => {
+      for (let i = 0; i < 2; i++) {
+        document.querySelector('#view')!.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 5, clientX: x, clientY: y }));
+        window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 5, clientX: x, clientY: y }));
+      }
+    }, [width * 0.4, height * 0.5]);
+    await doubleTap();
+    expect(await focusLeft()).toBe(0);
+    await page.evaluate(() => { window.__game.sim.energy = 1; });
+    await doubleTap();
+    expect(await focusLeft()).toBeGreaterThan(2);
+    await expect.poll(focusLeft, { timeout: 8000 }).toBe(0);
   });
 
   test('portrait asks to rotate the phone and pauses', async ({ page }) => {

@@ -39,4 +39,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the web view vibrate on near misses. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>
