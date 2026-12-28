@@ -119,7 +119,7 @@ Klasik siyah-neon veya "Matrix" görünümünden kaçın. Her katmanın kendi ı
 
 - Engeller zeminden ve gökyüzünden ilk bakışta ayrılmalı. Güzellik ile okunabilirlik çatışırsa okunabilirlik kazanır.
 - Biçimler karmaşık olsa da çarpışma alanları kutu olsun ve görünen biçimden büyük olmasın.
-- HUD az yer kaplasın: puan, kombo, tahmin edilebilirlik, duraklat. Çentik ve güvenli alanlara uy.
+- HUD az yer kaplasın: puan, hız, kombo, tahmin edilebilirlik, duraklat. Çentik ve güvenli alanlara uy.
 - Türkçe karakterleri destekleyen, uygulamaya gömülü bir font kullan.
 
 **Ses:** Müzik hızla birlikte katman kazanır. Yakın geçişte kısa bir ses ve hafif titreşim. Ses ve titreşim ayrı ayrı kapatılabilir.

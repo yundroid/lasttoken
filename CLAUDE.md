@@ -40,6 +40,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 
 ## Pitfalls
 - `screen.orientation.angle` has opposite signs on iOS and Android for the same pose. `TiltInput` decides the landscape side from gravity; do not "simplify" this.
+- In the background animation frames stop, so the first frame afterwards has a huge time gap. Timers must use the clamped `dt`.
 - Rows of blocks are shifted sideways at random. Without it, slot borders line up into straight lanes that never crash.
 - The Capacitor CLI needs Node 24. The Android SDK (dl.google.com) is not reachable from the cloud session, so Android builds are verified by the APK workflow.
 - TypeScript stays on 6.0 until typescript-eslint supports 7. `@playwright/test` is pinned to match the browser of the cloud environment.
