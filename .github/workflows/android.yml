@@ -1,0 +1,41 @@
+name: Android APK
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - run: npm run android
+      - run: ./gradlew assembleDebug --no-daemon
+        working-directory: android
+      - run: mv android/app/build/outputs/apk/debug/app-debug.apk last-token-debug.apk
+      # Debug-signed test build. Store signing comes with stage 5.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: last-token-debug.apk
+          archive: false
+          if-no-files-found: error

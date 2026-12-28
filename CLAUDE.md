@@ -13,6 +13,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - `npm run dev`: dev server (`?debug=1` developer panel, `?seed=7` fixed seed)
 - `npm run check`: lint, typecheck, unit tests, build (run before every push)
 - `npm run test`: Vitest, including the 200-seed autopilot proof
+- `npm run android`: build and copy the web game into `android/`; the APK itself is built by `.github/workflows/android.yml`
 - `npm run build && npm run e2e`: Playwright against the production build
 
 ## Architecture
@@ -23,6 +24,7 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 - `src/input/`: `tiltMath` (pure) + `TiltInput` (all platform differences) + `DigitalInput`
 - `src/render/`: Three.js only here. Reads the simulation, never writes to it
 - `src/ui/`, `src/i18n/`, `src/storage/`: DOM, texts, versioned save
+- `android/`: Capacitor shell, app id `com.yundroid.lasttoken`. Copied web assets are git-ignored
 - `src/game.ts`: the app state machine that wires everything together
 
 ## Invariants
@@ -39,4 +41,5 @@ First-person endless reflex game for phones (landscape). `docs/GDD.md` is the si
 ## Pitfalls
 - `screen.orientation.angle` has opposite signs on iOS and Android for the same pose. `TiltInput` decides the landscape side from gravity; do not "simplify" this.
 - Rows of blocks are shifted sideways at random. Without it, slot borders line up into straight lanes that never crash.
+- The Capacitor CLI needs Node 24. The Android SDK (dl.google.com) is not reachable from the cloud session, so Android builds are verified by the APK workflow.
 - TypeScript stays on 6.0 until typescript-eslint supports 7. `@playwright/test` is pinned to match the browser of the cloud environment.
