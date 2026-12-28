@@ -4,13 +4,15 @@ import { Commentator, type Insight } from '../adapt/insight';
 import { Pressure } from '../adapt/pressure';
 import type { SimTuning } from '../config/tuning';
 import { BlockField } from '../world/blockField';
+import { WorldEvents, type EventKind } from '../world/events';
 import { Forks } from '../world/forks';
 import { SafePaths } from '../world/safePath';
-import { lerp, maxLateralSpeed, speedAt } from './pacing';
+import { layersPassed, lerp, maxLateralSpeed, speedAt } from './pacing';
 
 /** Complete, rendering-free state of one run. Same seed + same starting habits + same inputs = same run. */
 export class Simulation {
   readonly forks: Forks;
+  readonly events: WorldEvents;
   readonly paths: SafePaths;
   readonly blocks: BlockField;
   readonly habits: Habits;
@@ -45,6 +47,15 @@ export class Simulation {
   lane = 0;
   /** Counts lanes entered, including changes between lanes. */
   lanesEntered = 0;
+  /** The running event and the one being announced. */
+  event: EventKind | null = null;
+  announced: EventKind | null = null;
+  /** World layers entered after the first one. */
+  layersEntered = 0;
+  /** Crashes that can still be forgiven, how many were, and seconds left of passing through blocks. */
+  rescues = 0;
+  rescued = 0;
+  ghost = 0;
   /** Focus energy 0..1 and the real seconds of focus left. */
   energy = 0;
   focusLeft = 0;
@@ -57,7 +68,8 @@ export class Simulation {
     this.habits = new Habits(t);
     this.pressure = new Pressure(t);
     this.forks = new Forks(t, seed);
-    this.paths = new SafePaths(t, seed, this.pressure, this.forks);
+    this.events = new WorldEvents(t, seed, this.forks);
+    this.paths = new SafePaths(t, seed, this.pressure, this.forks, this.events);
     this.blocks = new BlockField(t, seed, this.paths, this.pressure);
     this.reset(t, seed);
   }
@@ -73,8 +85,13 @@ export class Simulation {
     this.narrowGaps = this.lastNarrowPoints = this.insights = 0;
     this.insight = null;
     this.hallucinations = this.lastHallucinationPoints = 0;
-    this.lane = this.lanesEntered = this.energy = this.focusLeft = 0;
+    this.lane = this.lanesEntered = this.focusLeft = 0;
+    this.energy = t.focus.startEnergy;
+    this.event = this.announced = null;
+    this.layersEntered = this.rescued = this.ghost = 0;
+    this.rescues = t.rescue.count;
     this.forks.reset(t, seed);
+    this.events.reset(t, seed);
     this.habits.reset(t, habits);
     this.observer.reset();
     this.commentator.reset();
@@ -96,7 +113,7 @@ export class Simulation {
 
   /** Score multiplier currently applied to everything the player earns. */
   get multiplier(): number {
-    return Math.max(1, this.combo) * Math.max(1, this.lane) * this.novelty;
+    return Math.max(1, this.combo) * Math.max(1, this.lane) * this.novelty * (this.event === 'overheat' ? this.t.events.overheatScore : 1);
   }
 
   /** Game seconds per real second. The caller slows the loop; the step itself stays fixed. */
@@ -125,7 +142,10 @@ export class Simulation {
     this.prevX = this.x;
     this.prevZ = this.z;
 
-    this.speed = speedAt(t, this.z);
+    this.event = this.events.at(this.z);
+    this.announced = this.events.announcedAt(this.z);
+    this.layersEntered = layersPassed(t, this.z);
+    this.speed = speedAt(t, this.z) * this.events.speedFactor(this.z);
     const target = input * maxLateralSpeed(t, this.speed);
     this.vx += (target - this.vx) * (1 - Math.exp(-dt / t.player.lateralResponse));
     this.x += this.vx * dt;
@@ -144,7 +164,10 @@ export class Simulation {
 
     this.pressure.update(this.habits, this.x, this.z);
     this.blocks.update(this.x, this.z);
-    this.crashed = this.blocks.sweep(this.prevX, this.prevZ, this.x, this.z, this.onNearMiss, this.onFake);
+    const hit = this.blocks.sweep(this.prevX, this.prevZ, this.x, this.z, this.onNearMiss, this.onFake);
+    // Never ends inside a block: a hit keeps the protection alive until the way is free.
+    if (this.ghost > 0 && (!hit || this.ghost > dt)) this.ghost = Math.max(0, this.ghost - dt);
+    else if (hit && this.ghost <= 0) this.collide();
     if (this.crashed) return;
 
     if (this.blocks.takeGate(this.x, this.prevZ, this.z)) {
@@ -164,7 +187,19 @@ export class Simulation {
     }
   }
 
+  private collide(): void {
+    if (this.rescues <= 0) {
+      this.crashed = true;
+      return;
+    }
+    this.rescues--;
+    this.rescued++;
+    this.ghost = this.t.rescue.ghost;
+    this.combo = this.comboTime = 0;
+  }
+
   private readonly onNearMiss = (_gap: number, side: number): void => {
+    if (this.ghost > 0) return;
     const { score } = this.t;
     this.combo = Math.min(score.comboMax, this.combo + 1);
     this.comboTime = score.comboWindow;

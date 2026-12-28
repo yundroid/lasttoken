@@ -33,18 +33,26 @@ export class Forks {
 
   /** Index of the fork whose run-up or lanes contain z, or -1. */
   private find(z: number): number {
-    const { fork } = this.t;
-    while (this.count === 0 || this.end[(this.count - 1) % RING]! <= z + 1) {
-      const previous = this.count === 0 ? 0 : this.end[(this.count - 1) % RING]!;
-      const start = this.count === 0 ? fork.first : previous + fork.pause * speedAt(this.t, previous);
-      this.start[this.count % RING] = start;
-      this.end[this.count % RING] = start + fork.duration * speedAt(this.t, start);
-      this.count++;
-    }
+    while (this.count === 0 || this.end[(this.count - 1) % RING]! <= z + 1) this.grow();
     for (let i = this.count - 1; i >= Math.max(0, this.count - RING); i--) {
       if (z < this.end[i % RING]! && z >= this.start[i % RING]! - this.runUp(this.start[i % RING]!)) return i;
     }
     return -1;
+  }
+
+  private grow(): void {
+    const { fork } = this.t;
+    const previous = this.count === 0 ? 0 : this.end[(this.count - 1) % RING]!;
+    const start = this.count === 0 ? fork.first : previous + fork.pause * speedAt(this.t, previous);
+    this.start[this.count % RING] = start;
+    this.end[this.count % RING] = start + fork.duration * speedAt(this.t, start);
+    this.count++;
+  }
+
+  /** End of the nth fork. Only the last few are remembered. */
+  endOf(n: number): number {
+    while (this.count <= n) this.grow();
+    return this.end[n % RING]!;
   }
 
   private runUp(start: number): number {

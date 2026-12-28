@@ -48,8 +48,9 @@ describe('fair generation', () => {
       let prev = sim.paths.center(band, 0);
       for (let z = 1; z < DISTANCE; z++) {
         const x = sim.paths.center(band, z);
-        const lateral = Math.abs(x - prev) * speedAt(t, z);
-        expect(lateral).toBeLessThanOrEqual(0.6 * maxLateralSpeed(t, speedAt(t, z)) + 0.05);
+        const speed = speedAt(t, z) * sim.events.speedFactor(z);
+        const lateral = Math.abs(x - prev) * speed;
+        expect(lateral).toBeLessThanOrEqual(0.6 * maxLateralSpeed(t, speed) + 0.05);
         prev = x;
       }
     }
