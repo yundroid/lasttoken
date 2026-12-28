@@ -26,6 +26,9 @@ export interface RunResult {
 /** All menus and the HUD. Knows nothing about the simulation. */
 export class Ui {
   private readonly score = h('div', 'score', '0');
+  private readonly speed = h('div', 'speed');
+  private readonly speedValue = h('b');
+  private readonly speedBar = h('i');
   private readonly combo = h('div', 'combo');
   private readonly comboValue = h('b');
   private readonly comboBar = h('i');
@@ -39,18 +42,20 @@ export class Ui {
   private readonly resultStats = h('dl', 'stats');
   private readonly settingsPanel: HTMLElement;
   private shownScore = -1;
+  private shownSpeed = -1;
   private shownCombo = -1;
   private popupTimer = 0;
   private toastTimer = 0;
 
   constructor(private readonly root: HTMLElement, private readonly settings: Settings, private readonly actions: UiActions) {
     document.title = APP_NAME;
+    this.speed.append(this.speedValue, ` ${text('speedUnit')}`, h('span', 'track', this.speedBar));
     this.combo.append(this.comboValue, this.comboBar);
 
     const pause = this.button('pause', '', () => actions.pause());
     pause.setAttribute('aria-label', text('pause'));
     pause.append(h('span'), h('span'));
-    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.combo), pause);
+    const hud = h('div', 'hud', h('div', 'hud-left', this.score, this.speed, this.combo), pause);
 
     const menu = h(
       'section', 'screen menu',
@@ -122,6 +127,15 @@ export class Ui {
       this.comboValue.textContent = combo > 0 ? `x${combo}` : '';
     }
     if (combo > 0) this.comboBar.style.transform = `scaleX(${comboLeft.toFixed(3)})`;
+  }
+
+  /** `share` is the part of the top speed reached, 0..1. */
+  setSpeed(speed: number, share: number): void {
+    const whole = Math.round(speed);
+    if (whole === this.shownSpeed) return;
+    this.shownSpeed = whole;
+    this.speedValue.textContent = formatNumber(whole);
+    this.speedBar.style.transform = `scaleX(${Math.min(1, share).toFixed(3)})`;
   }
 
   showNearMiss(points: number): void {

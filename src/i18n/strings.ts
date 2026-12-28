@@ -22,6 +22,7 @@ const tr = {
   restart: 'Baştan başla',
   crashed: 'Düşünce yarım kaldı',
   newBest: 'Yeni rekor',
+  speedUnit: 'token/sn',
   distance: 'Mesafe',
   nearMisses: 'Kıl payı',
   bestCombo: 'En iyi kombo',

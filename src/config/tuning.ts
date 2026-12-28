@@ -118,7 +118,8 @@ export const tuning = {
   },
   /** Input locks: time after a crash before a tap restarts. Touch players are still pressing. */
   crash: { effectTime: 0.45, shake: 0.35, pullBack: 1.6, inputLock: 0.3, inputLockTouch: 0.6 },
-  flow: { resumeCountdown: 3, maxFrame: 0.1, popupTime: 0.7 },
+  /** A gap between frames longer than interruptGap means the app was in the background. */
+  flow: { resumeCountdown: 3, maxFrame: 0.1, interruptGap: 1, popupTime: 0.7 },
   quality: { maxPixelRatio: 2, minScale: 0.5, stepDown: 0.85, targetFps: 52, sampleTime: 1.5 },
   /** Seconds a tilt player may run without sensor data before touch takes over. */
   sensorTimeout: 1,

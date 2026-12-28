@@ -144,6 +144,13 @@ export class Game {
     void this.keepAwake();
   }
 
+  /** Back from the background: count down again and take the new grip as neutral. */
+  private interrupted(): void {
+    this.pause();
+    this.needsCalibration = true;
+    void this.resume();
+  }
+
   private crash(): void {
     this.crashTime = 0;
     const { sim, save } = this;
@@ -164,8 +171,12 @@ export class Game {
 
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
-    const dt = Math.max(0, (now - this.lastFrame) / 1000);
+    const gap = Math.max(0, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    // Not every web view announces that it was frozen, so a long gap counts as an interruption too.
+    if (gap > tuning.flow.interruptGap && (this.screen === 'run' || this.screen === 'countdown')) this.interrupted();
+    // Time spent in the background must not eat the countdown or any other timer.
+    const dt = Math.min(gap, tuning.flow.maxFrame);
     const { sim } = this;
 
     let alpha = 1;
@@ -198,6 +209,7 @@ export class Game {
     if (this.screen === 'result') crash = 1;
 
     this.ui.setHud(sim.score, sim.combo, sim.comboTime / sim.t.score.comboWindow);
+    this.ui.setSpeed(sim.speed, sim.speed / sim.t.speed.max);
     if (this.debug) this.updateDebug(now, this.debug);
     const active = this.screen === 'run' || this.screen === 'menu';
     if (active && this.renderer.quality.sample(dt)) this.renderer.resize();
@@ -253,7 +265,7 @@ export class Game {
         this.pause();
       } else if (pausedByHide) {
         pausedByHide = false;
-        void this.resume();
+        this.interrupted();
       }
     });
     // A tap during the crash effect restarts too, once accidental touches are ruled out.

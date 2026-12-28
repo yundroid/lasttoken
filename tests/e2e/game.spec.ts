@@ -45,6 +45,7 @@ test('desktop: start, steer with keys, crash, instant restart, record survives r
   await expect(page.getByRole('heading', { name: 'Last Token' })).toBeVisible();
   await page.getByRole('button', { name: 'Başla' }).click();
   await screenIs(page, 'run');
+  await expect(page.locator('.speed')).toHaveText(/^\d+ token\/sn$/);
   await page.keyboard.down('ArrowRight');
   await expect.poll(() => playerX(page)).toBeGreaterThan(1);
   await page.keyboard.up('ArrowRight');
@@ -88,6 +89,45 @@ test('pause, resume with countdown, and background handling', async ({ page }) =
   await setHidden(false);
   await screenIs(page, 'countdown');
   await screenIs(page, 'run');
+});
+
+test('returning after a long time in the background still counts down from 3', async ({ page }) => {
+  // A real background stops animation frames, so the next frame arrives with a huge time gap.
+  await page.addInitScript(() => {
+    const real = window.requestAnimationFrame.bind(window);
+    let frozen = false;
+    let waiting: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (cb) => (frozen ? waiting.push(cb) : real((t) => (frozen ? waiting.push(cb) : cb(t))));
+    Object.assign(window, {
+      __background(hidden: boolean, withEvent: boolean) {
+        frozen = hidden;
+        if (withEvent) {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }
+        if (hidden) return;
+        for (const cb of waiting) real(cb);
+        waiting = [];
+      },
+    });
+  });
+  const background = (hidden: boolean, withEvent: boolean) =>
+    page.evaluate(([h, e]) => (window as unknown as { __background(h: boolean, e: boolean): void }).__background(h!, e!), [hidden, withEvent]);
+  const z = () => page.evaluate(() => window.__game.sim.z);
+
+  await page.goto('/?debug=1&seed=7');
+  await page.getByRole('button', { name: 'Başla' }).click();
+  await screenIs(page, 'run');
+  // Second round: some web views freeze without announcing it.
+  for (const withEvent of [true, false]) {
+    await background(true, withEvent);
+    const left = await z();
+    await page.waitForTimeout(3500);
+    await background(false, withEvent);
+    await expect(page.locator('.count')).toHaveText('3', { timeout: 1000 });
+    expect(await z() - left).toBeLessThan(1);
+    await screenIs(page, 'run');
+  }
 });
 
 test.describe('phone', () => {
